@@ -67,29 +67,42 @@ async function playPcmFile(call, filePath) {
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
-    child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    let pending = Buffer.alloc(0);
+
+    child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+    });
+
     const exitPromise = new Promise((resolve, reject) => {
         child.once('error', reject);
-        child.once('close', code => code === 0
-            ? resolve()
-            : reject(new Error(stderr || `FFmpeg exited with code ${code}`)));
+        child.once('close', code => {
+            code === 0
+                ? resolve()
+                : reject(new Error(stderr || `FFmpeg exited with code ${code}`));
+        });
+    });
+
+    child.stdout.on('data', chunk => {
+        pending = Buffer.concat([pending, chunk]);
+
+        const completeBytes =
+            pending.length - (pending.length % Float32Array.BYTES_PER_ELEMENT);
+
+        if (completeBytes > 0) {
+            call.writeAudio(pending.subarray(0, completeBytes));
+            pending = pending.subarray(completeBytes);
+        }
     });
 
     try {
-        let pending = Buffer.alloc(0);
-        for await (const chunk of child.stdout) {
-            pending = Buffer.concat([pending, chunk]);
-            const completeBytes = pending.length - (pending.length % Float32Array.BYTES_PER_ELEMENT);
-            if (completeBytes > 0) {
-                call.writeAudio(pending.subarray(0, completeBytes));
-                pending = pending.subarray(completeBytes);
-            }
-        }
         await exitPromise;
     } finally {
-        child.kill?.('SIGTERM');
+        if (child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGTERM');
+        }
     }
 }
+            
 
 function attachTinyAsr(call, { onTranscript, onPartial } = {}) {
     if (!asrEnabled()) return Promise.resolve(null);
