@@ -53,6 +53,7 @@ const TOOL_REGISTRY = Object.freeze({
     remember_fact: { risk: 'low', mutating: true, privileged: true, description: 'Remember a project or user fact.' },
     recall_fact: { risk: 'low', readonly: true, privileged: true, description: 'Recall stored project or user facts.' },
     get_user_info: { risk: 'low', readonly: true, privileged: true, description: 'Read stored profile information for a user.' },
+    creator_contact: { risk: 'medium', mutating: true, privileged: true, description: 'Send the creator VCF after an explicit creator/contact request.' },
     send_file: { risk: 'low', readonly: true, description: 'Prepare and deliver a file.' },
     make_pdf: { risk: 'medium', mutating: true, verifiable: true, description: 'Generate a PDF artifact.' },
     zip: { risk: 'medium', mutating: true, verifiable: true, description: 'Generate a ZIP artifact.' }

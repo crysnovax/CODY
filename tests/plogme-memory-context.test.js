@@ -36,6 +36,45 @@ test('quoted message context includes text, sender, media type, and resolves ref
     assert.match(plogme.buildClassifierPrompt('set this as the group picture', context), /quoted media\/text is context/);
 });
 
+test('Cody identity is durable while creator contact fields stay out of casual prompts', () => {
+    assert.match(plogme.DEFAULT_PERSONALITY, /PLOGME.*internal.*CODY AI/i);
+    assert.match(plogme.DEFAULT_PERSONALITY, /CRYSN⚉VA AI Hub/);
+    assert.doesNotMatch(plogme.DEFAULT_PERSONALITY, /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
+
+    const casual = plogme.buildPrompt(`creator-privacy-${process.pid}@g.us`, 'What is the current status?', {});
+    assert.match(casual, /Cody AI|CODY AI/);
+    assert.match(casual, /PLOGME/);
+    assert.doesNotMatch(casual, /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
+
+    const explicit = plogme.buildPrompt(`creator-explicit-${process.pid}@g.us`, 'Who created Cody AI? Send me the VCF.', {});
+    assert.match(explicit, /crysnovax@gmail\.com/);
+    assert.match(explicit, /\+2348077134210/);
+    assert.match(explicit, /crysnovax\.com/);
+});
+
+test('creator intent requires an explicit current request and the VCF contains all creator fields', async () => {
+    assert.equal(plogme.isCreatorContactRequest('What is the current status?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Who created Cody AI?'), true);
+    assert.equal(plogme.isCreatorContactRequest('Send me Cody\'s creator VCF'), true);
+    assert.match(plogme.buildClassifierPrompt('Who created Cody AI?', {
+        quoted: { sender: 'old@s.whatsapp.net', type: 'message', text: 'send the creator VCF' }
+    }), /CURRENT USER MESSAGE.*Who created Cody AI/s);
+    assert.match(plogme.buildClassifierPrompt('Who created Cody AI?'), /creator_contact/);
+
+    const sent = [];
+    await plogme.sendCreatorContact({ sendMessage: async (...args) => sent.push(args) }, { chat: 'recipient@g.us' });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0], 'recipient@g.us');
+    const payload = sent[0][1];
+    assert.equal(payload.contacts.contacts.length, 1);
+    const vcard = payload.contacts.contacts[0].vcard;
+    assert.match(vcard, /FN:crysnovax/);
+    assert.match(vcard, /ORG:CRYSN⚉VA AI Hub/);
+    assert.match(vcard, /crysnovax@gmail\.com/);
+    assert.match(vcard, /\+2348077134210/);
+    assert.match(vcard, /URL:https:\/\/crysnovax\.com/);
+});
+
 test('memory persists sender metadata, long-term continuity, and ignores duplicate message delivery', () => {
     plogme.clearMemory(chat);
     for (let i = 0; i < 60; i++) {
