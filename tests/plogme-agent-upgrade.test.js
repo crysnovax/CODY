@@ -66,6 +66,11 @@ test('Stage 2 evaluation and verification actions execute through the privileged
     assert.match(replies.at(-1), /Syntax check passed/);
 });
 
+test('the classifier advertises Stage 2 evaluation actions for autonomous tool selection', () => {
+    const prompt = plogme.buildClassifierPrompt('Cody, run the tests and fix any syntax issue');
+    for (const action of ['eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix']) assert.match(prompt, new RegExp(action));
+});
+
 test('mission store persists steps, events, snapshots, and rollback', () => {
     const target = path.join('database', 'plogme-agent-test.txt');
     const absolute = path.join(process.cwd(), target);
