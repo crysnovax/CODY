@@ -935,8 +935,6 @@ try {
             await handleMessage(sock, m, customStore);
             if (isCommandCandidate) console.log('[MSG PIPE] command router complete');
 
-            if (m.__privilegedMentionSuppressed) return;
-
             // --- plogme hook (dedupe + short-circuit) — runs BEFORE the old
             //     chatbot brain so plogme takes priority when it handles ---
             try {

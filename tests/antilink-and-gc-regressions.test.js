@@ -15,6 +15,12 @@ test('legacy pre-router no longer emits the PLOGME toggled-off response', () => 
     assert.equal(source.includes('isCommandToggled(cmdName)'), false);
 });
 
+test('privileged @Cody messages are not discarded before the Plogme handoff', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../?.js'), 'utf8');
+    assert.match(source, /m\.\__privilegedMentionSuppressed\s*=\s*await/);
+    assert.doesNotMatch(source, /if\s*\(m\.\__privilegedMentionSuppressed\)\s*return\s*;/);
+});
+
 function makeGroupSocket() {
     const calls = [];
     return {
