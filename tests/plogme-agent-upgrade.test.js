@@ -128,6 +128,48 @@ test('PLOGME emits a separate progress message before a tool result', async () =
     assert.match(replies.at(-1), /status|runtime|uptime/i);
 });
 
+test('shared recovery tries a safe alternate and reports what it is doing', async () => {
+    const progress = [];
+    let primaryAttempts = 0;
+    const result = await plogme.runWithRecovery({
+        action: 'test recovery',
+        opts: { progress: async message => progress.push(String(message)) },
+        operation: async () => { primaryAttempts += 1; throw new Error('primary unavailable'); },
+        alternatives: [async () => 'alternate-result'],
+        maxAttempts: 2
+    });
+    assert.equal(primaryAttempts, 1);
+    assert.equal(result.ok, true);
+    assert.equal(result.verified, true);
+    assert.equal(result.recovery, 'alternate');
+    assert.ok(progress.some(message => /alternate approach/i.test(message)));
+    assert.ok(progress.some(message => /recovered/i.test(message)));
+});
+
+test('website questions are not allowed to fall back to casual chat classification', async () => {
+    const prompt = plogme.buildClassifierPrompt('What is crysnovax.com all about?');
+    assert.match(prompt, /research_web/);
+    assert.match(prompt, /inspect the live source/i);
+});
+
+test('natural-language mention status resolves to the real mention command', async () => {
+    const replies = [];
+    const { registerCommand } = require('../src/Plugin/crysCmd');
+    registerCommand({
+        name: 'mention', alias: ['tagme'],
+        execute: async (sock, m, { args, reply }) => reply(args[0] === '-status' ? 'MENTION STATUS: ON' : 'wrong subcommand')
+    });
+    const result = await plogme.runCommandAction({}, { chat: '12345@s.whatsapp.net' }, {
+        reply: async value => replies.push(String(value))
+    }, 'mention_status');
+    assert.equal(result, true);
+    assert.match(replies.at(-1), /MENTION STATUS/);
+    const inferred = plogme.inferCommandIntent('Cody, what is the current mention status?');
+    assert.equal(inferred.action, 'run_command');
+    assert.equal(inferred.command, 'mention');
+    assert.match(inferred.args, /status/i);
+});
+
 test('PLOGME narration keeps deterministic fallback text when disabled', async () => {
     const replies = [];
     const opts = plogme.withNaturalToolNarration({

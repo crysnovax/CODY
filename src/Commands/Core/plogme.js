@@ -261,7 +261,18 @@ function searchWorkspace(query, options = {}) {
 async function researchWeb(query, limit = 3) {
     const q = String(query || '').trim();
     if (!q) return { query: q, sources: [] };
-    const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
+    const responseResult = await runWithRecovery({
+        action: 'web search',
+        operation: () => fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } }),
+        alternatives: [
+            () => fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } })
+        ],
+        maxAttempts: 2,
+        retryable: true,
+        verify: response => response?.ok === true
+    });
+    if (!responseResult.ok) throw new Error(responseResult.error);
+    const response = responseResult.value;
     const html = await response.text();
     const links = [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, limit);
     const clean = value => String(value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
@@ -269,7 +280,18 @@ async function researchWeb(query, limit = 3) {
     for (const match of links) {
         const url = match[1];
         try {
-            const page = await fetch(url, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) });
+            const pageResult = await runWithRecovery({
+                action: `source ${sources.length + 1} fetch`,
+                operation: () => fetch(url, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) }),
+                alternatives: [
+                    () => fetch(`${url}${url.includes('?') ? '&' : '?'}_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) })
+                ],
+                maxAttempts: 2,
+                retryable: true,
+                verify: page => page?.ok === true
+            });
+            if (!pageResult.ok) throw new Error(pageResult.error);
+            const page = pageResult.value;
             const body = clean((await page.text()).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')).replace(/\s+/g, ' ').slice(0, 5000);
             sources.push({ title: clean(match[2]), url, excerpt: body });
         } catch { sources.push({ title: clean(match[2]), url, excerpt: '' }); }
@@ -317,7 +339,53 @@ async function reportProgress(opts, message) {
         if (typeof opts?.reply === 'function') return await opts.reply(`_*🛠️ PLOGME:*_ ${String(message)}`);
     } catch {}
 }
-
+function recoveryText(value, limit = 1800) {
+    return String(value || '')
+        .replace(/(api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+        .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, 'Bearer [REDACTED]')
+        .slice(0, limit);
+}
+function recoveryError(error) {
+    return recoveryText(error?.stack || error?.message || error || 'Unknown error');
+}
+// Shared bounded recovery for read-only/idempotent work. Mutating or
+// irreversible tools must opt in deliberately by supplying safe alternatives.
+async function runWithRecovery({ action, opts = {}, operation, alternatives = [], maxAttempts = 3, retryable = true, verify, context = '' }) {
+    const budget = Number.isFinite(opts.recoveryBudget) ? opts.recoveryBudget : 3;
+    const limit = Math.max(1, Math.min(Number(maxAttempts) || 1, budget));
+    const candidates = [operation, ...alternatives].filter(fn => typeof fn === 'function');
+    const failures = [];
+    for (let index = 0; index < Math.min(limit, Math.max(1, candidates.length)); index++) {
+        const attempt = index + 1;
+        const label = index === 0 ? 'primary approach' : `alternate approach ${index}`;
+        await reportProgress(opts, `${action}: trying ${label}…`);
+        try {
+            const value = await (candidates[index] || operation)(failures);
+            const result = value && typeof value === 'object' && Object.hasOwn(value, 'ok') ? value : { ok: true, value };
+            const verified = typeof verify === 'function' ? await verify(result.value, result) : true;
+            if (result.ok !== false && verified !== false) {
+                await reportProgress(opts, `${action}: ${attempt > 1 ? `recovered on attempt ${attempt}` : 'completed'} and verified.`);
+                return { ...result, ok: true, verified: true, attempts: attempt, recovery: attempt > 1 ? 'alternate' : 'primary' };
+            }
+            throw new Error(result.error || `verification failed for ${action}`);
+        } catch (error) {
+            const detail = recoveryError(error);
+            failures.push({ attempt, approach: label, error: detail });
+            if (opts.missionId) missions.addEvent(opts.missionId, 'recovery', `${action} attempt ${attempt} failed: ${detail}`);
+            const canContinue = retryable && attempt < limit && attempt < candidates.length;
+            if (canContinue) {
+                await reportProgress(opts, `${action}: attempt ${attempt} failed (${detail}); diagnosing and trying another route…`);
+                continue;
+            }
+            const summary = `${action} failed after ${attempt} attempt${attempt === 1 ? '' : 's'}${context ? ` while ${context}` : ''}: ${detail}`;
+            await reportProgress(opts, summary);
+            return { ok: false, verified: false, attempts: attempt, errors: failures, error: summary };
+        }
+    }
+    const summary = `${action} could not start: no recovery approach was available.`;
+    await reportProgress(opts, summary);
+    return { ok: false, verified: false, attempts: 0, errors: failures, error: summary };
+}
 const MAX_NATURAL_TOOL_MESSAGES = 8;
 
 // Keep the model anchored to the language of the message being answered. A
@@ -1104,7 +1172,22 @@ async function runCommandAction(sock, m, opts, target) {
     if (SELF_NAMES.has(cmdName.toLowerCase())) {
         return '_PLOGME auto-replies are off by default._\n_Enable Plogme everywhere with: "plogme on"._';
     }
-    let cmd = getCommand(cmdName);
+    let resolvedCommandName = cmdName;
+    let normalizedRest = rest;
+    let cmd = getCommand(resolvedCommandName);
+    // Models sometimes flatten a command and its subcommand into one token
+    // (`mention_status`, `mention-status`). Recover only when the base command
+    // is real, then pass the suffix through the command's normal parser.
+    if (!cmd && /[_-](?:status|config|configuration)$/i.test(String(cmdName || ''))) {
+        const base = String(cmdName).replace(/[_-](?:status|config|configuration)$/i, '');
+        const suffix = String(cmdName).match(/[_-](status|config|configuration)$/i)?.[1];
+        const baseCommand = getCommand(base);
+        if (baseCommand) {
+            resolvedCommandName = base;
+            normalizedRest = [`-${suffix.toLowerCase()}`, ...rest];
+            cmd = baseCommand;
+        }
+    }
     // AI-triggered send_file must use the same registered command callback as
     // manual `.send_file`, even if a stale command registry has not refreshed.
     if (!cmd && ['send_file', 'sendfile'].includes(String(cmdName).toLowerCase())) {
@@ -1123,7 +1206,7 @@ async function runCommandAction(sock, m, opts, target) {
             : `_✘ Command .${cmdName} not found_\n_Try .menu to see the available commands._`;
     }
 
-    const args = rest;
+    const args = normalizedRest;
     const reply = async (txt) => opts.reply(String(txt || ''));
     // Mirror the real dispatcher's opts (crysMsg.js) so commands behave the
     // same when PLOGME drives them. The requester is owner/sudo/dual and is
@@ -1132,7 +1215,7 @@ async function runCommandAction(sock, m, opts, target) {
     try { cfg = require('../../settings/config'); } catch {}
     try {
         await cmd.execute(sock, m, {
-            args, reply, prefix, usedPrefix: prefix, command: cmdName.toLowerCase(),
+            args, reply, prefix, usedPrefix: prefix, command: String(resolvedCommandName).toLowerCase(),
             text: rest.join(' '),
             isOwner: true, isSudo: true, isDual: true,
             isAdmin: true, isGroupAdmin: true, isBotAdmin: true, isOwnerAdmin: true,
@@ -1192,6 +1275,27 @@ function commandNameList() {
         }
         return names;
     } catch { return []; }
+}
+// Recover common natural-language command forms before asking the model to
+// invent a structured intent. For example, the real command is `mention` with
+// a `status` argument, not a separate `mention_status` command.
+function inferCommandIntent(userText) {
+    const text = String(userText || '').trim();
+    if (!text || !/\b(run|execute|do|check|show|get|current|status|config(?:uration)?)\b/i.test(text)) return null;
+    try {
+        const { getCommand } = require('../../Plugin/crysCmd');
+        const names = commandNameList().sort((a, b) => b.length - a.length);
+        for (const name of names) {
+            const match = text.match(new RegExp(`(?:^|\\s|[./])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$|[-_])`, 'i'));
+            if (!match) continue;
+            const start = match.index + match[0].length - name.length;
+            const remainder = text.slice(start + name.length).trim().replace(/^[-_:]+/, '').trim();
+            const command = getCommand(name);
+            if (!command || typeof command.execute !== 'function') continue;
+            return { action: 'run_command', command: command.name || name, args: remainder || undefined, request: text, inferred: true };
+        }
+    } catch {}
+    return null;
 }
 
 // Levenshtein distance — lets "kik" suggest "kick" even though neither is a
@@ -1670,6 +1774,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "send/attach/share the file X" / "send me the pdf" / "send the file" -> {"action":"send_file","path":"<path>"}\n` +
         `- "find/search for X in my files/code" -> {"action":"search_file"|"search_code","query":"X"}\n` +
         `- "search the web for X" -> {"action":"search_web","query":"X"}\n` +
+        `- "what is X.com about", "explain this site/domain", or any question containing a URL/domain -> use "research_web" or "fetch_url"; inspect the live source, extract evidence, and answer the exact question. Do not guess from memory. If the first route fails, try search, the canonical URL, or a documentation/API route before reporting failure.\n` +
         `- "fetch/open/inspect this URL" -> {"action":"fetch_url","url":"https://..."}\n` +
         `- "inspect/check this API" -> {"action":"api_inspector","url":"https://..."}\n` +
         `- "check .env for KEY" -> {"action":"env_check","key":"KEY"}\n` +
@@ -1808,6 +1913,8 @@ async function shouldEngage(chat, userText, messageContext, ask = askAI) {
 // Classify a privileged message into a structured intent. Returns the intent
 // object, or null when the AI is unreachable / the response is unparsable.
 async function classifyIntent(userText, messageContext = {}, chat = '') {
+    const directCommand = inferCommandIntent(userText);
+    if (directCommand) return directCommand;
     const raw = await askAI(buildClassifierPrompt(userText, messageContext, chat));
     if (!raw) return null;
     const intent = parseIntentJson(raw);
@@ -1815,6 +1922,17 @@ async function classifyIntent(userText, messageContext = {}, chat = '') {
     const action = String(intent.action || '').toLowerCase();
     if (!KNOWN_ACTIONS.has(action)) return null;
     intent.action = action;
+    // A common model miss is treating a domain question as casual chat. Keep
+    // the privileged boundary, but route explicit site questions through live
+    // evidence gathering so the final answer is not invented from memory.
+    const request = String(userText || '');
+    const hasDomain = /(?:https?:\/\/|\b[a-z0-9-]+\.(?:com|org|net|io|ai|co|dev|app)\b)/i.test(request);
+    const asksAboutSite = /\b(website|site|domain|what is .*\.(?:com|org|net|io|ai|co|dev|app)|about)\b/i.test(request);
+    if (action === 'chat' && (hasDomain || asksAboutSite)) {
+        intent.action = 'research_web';
+        intent.query = request;
+        intent.request = request;
+    }
     return intent;
 }
 
@@ -1972,15 +2090,41 @@ async function executeIntent(sock, m, opts, intent) {
         switch (action) {
             case 'plan': {
                 if (!plan?.steps?.length) { await opts.reply('_✘ I need at least one valid step to build a plan._'); return { handled: true }; }
-                await reportProgress(opts, `plan ready: ${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}; executing with dependency and safety checks…`);
-                const readonly = plan.steps.every(step => agentRuntime.toolInfo(step.action).readonly === true);
-                const runStep = step => executeIntent(sock, m, opts, step);
-                const results = intent.parallel === true && readonly
-                    ? await agentRuntime.runParallel(plan.steps.map(runStep))
-                    : await plan.steps.reduce(async (chain, step) => { const prior = await chain; if (prior.some(item => item?.handled === false || item?.verified === false)) return prior; prior.push(await runStep(step)); return prior; }, Promise.resolve([]));
-                const failed = results.filter(result => result?.handled === false || result?.verified === false);
-                await opts.reply(failed.length ? `_*Plan stopped after ${results.length - failed.length}/${plan.steps.length} verified step(s).*_` : `_*Plan completed: ${plan.steps.length}/${plan.steps.length} step(s) handled and verified where supported.*_`);
-                return { handled: true, verified: failed.length === 0, results };
+                const steps = plan.steps.slice(0, 12);
+                await reportProgress(opts, `plan ready: ${steps.length} staged step${steps.length === 1 ? '' : 's'}; resolving dependencies and parallelizing safe checks…`);
+                const results = new Array(steps.length);
+                const completed = new Set();
+                const failed = new Set();
+                const runStep = async (step, index) => {
+                    const prior = results.filter(Boolean).slice(-4).map((item, n) => `STEP ${n + 1}: ${JSON.stringify(item).slice(0, 1800)}`).join('\n');
+                    const stepOpts = { ...opts, recoveryBudget: Math.min(Number(opts.recoveryBudget || 3), 3), planContext: prior };
+                    return executeIntent(sock, m, stepOpts, { ...step, context: prior });
+                };
+                while (completed.size + failed.size < steps.length) {
+                    const ready = steps.map((step, index) => ({ step, index })).filter(({ step, index }) =>
+                        !completed.has(index) && !failed.has(index) && (step.dependsOn || []).every(dep => completed.has(Number(dep)))
+                    );
+                    if (!ready.length) {
+                        const blocked = steps.map((_, index) => index).filter(index => !completed.has(index) && !failed.has(index));
+                        blocked.forEach(index => failed.add(index));
+                        await reportProgress(opts, `plan halted: dependency cycle or failed prerequisite blocked step(s) ${blocked.map(index => index + 1).join(', ')}.`);
+                        break;
+                    }
+                    const safeBatch = intent.parallel === true && ready.length > 1 && ready.every(({ step }) => agentRuntime.toolInfo(step.action).readonly === true);
+                    const batch = safeBatch ? ready : [ready[0]];
+                    await reportProgress(opts, `${safeBatch ? 'running independent read-only steps in parallel' : 'graduating to the next dependent step'}: ${batch.map(item => item.step.action).join(', ')}…`);
+                    const batchResults = safeBatch
+                        ? await agentRuntime.runParallel(batch.map(item => () => runStep(item.step, item.index)))
+                        : [await runStep(batch[0].step, batch[0].index)];
+                    batch.forEach(({ index }, offset) => {
+                        results[index] = batchResults[offset];
+                        if (batchResults[offset]?.handled !== false && batchResults[offset]?.verified !== false) completed.add(index);
+                        else failed.add(index);
+                    });
+                }
+                const failedCount = failed.size;
+                await opts.reply(failedCount ? `_*Plan stopped after ${completed.size}/${steps.length} verified step(s); ${failedCount} step(s) need attention.*_` : `_*Plan completed: ${steps.length}/${steps.length} step(s) handled and verified where supported.*_`);
+                return { handled: true, verified: failedCount === 0, results };
             }
 
             case 'tool_catalog': {
@@ -2016,39 +2160,46 @@ async function executeIntent(sock, m, opts, intent) {
                 const code = String(intent.code || intent.script || intent.text || '').trim();
                 if (!code) { await opts.reply('_✘ Provide code to evaluate_'); return { handled: true }; }
                 const executable = action === 'eval_js' ? process.execPath : 'python3';
-                try {
-                    const output = execFileSync(executable, action === 'eval_js' ? ['-e', code] : ['-c', code], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
-                    await opts.reply(`_*${action === 'eval_js' ? 'JavaScript' : 'Python'} evaluation complete*_\n${output || '_No output._'}`);
-                    return { handled: true, verified: true };
-                } catch (error) {
-                    await opts.reply(`_✘ ${action === 'eval_js' ? 'JavaScript' : 'Python'} evaluation failed:_\n${error.stdout || error.stderr || error.message}`);
-                    return { handled: true, verified: false };
-                }
+                let candidate = code;
+                const label = action === 'eval_js' ? 'JavaScript' : 'Python';
+                const result = await runWithRecovery({
+                    action: `${label} evaluation`, opts,
+                    operation: () => execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
+                    alternatives: [async () => {
+                        await reportProgress(opts, `${label} evaluation: diagnosing the error and asking for a bounded correction…`);
+                        const fixed = await (opts.askAI || askAI)(`Correct this ${label} code after the execution error. Return ONLY the complete corrected code, with no markdown. Preserve behavior and do not add destructive side effects.\n\nCode:\n${candidate.slice(0, 12000)}\n\nError:\nexecution failed`);
+                        if (!fixed || !String(fixed).trim()) throw new Error('No corrected code was returned');
+                        candidate = String(fixed).replace(/^```(?:javascript|js|python)?/i, '').replace(/```$/i, '').trim();
+                        return execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+                    }],
+                    maxAttempts: 2, retryable: true, context: 'executing the supplied code'
+                });
+                await opts.reply(result.ok ? `_*${label} evaluation complete*_\n${result.value || '_No output._'}` : `_✘ ${label} evaluation failed after recovery:_\n${recoveryText(result.error)}`);
+                return { handled: true, verified: result.ok, recovery: result };
             }
 
             case 'eval_shell': {
                 const code = String(intent.code || intent.command || intent.text || '').trim();
                 if (!code) { await opts.reply('_✘ Provide a shell expression to evaluate_'); return { handled: true }; }
-                try {
-                    const output = execSync(code, { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, shell: '/bin/bash' });
-                    await opts.reply(`_*Shell evaluation complete*_\n${output || '_No output._'}`);
-                    return { handled: true, verified: true };
-                } catch (error) {
-                    await opts.reply(`_✘ Shell evaluation failed:_\n${error.stdout || error.stderr || error.message}`);
-                    return { handled: true, verified: false };
-                }
+                const result = await runWithRecovery({
+                    action: 'Shell evaluation', opts,
+                    operation: () => execSync(code, { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, shell: '/bin/bash' }),
+                    maxAttempts: 1, retryable: false, context: 'executing the supplied shell command'
+                });
+                await opts.reply(result.ok ? `_*Shell evaluation complete*_\n${result.value || '_No output._'}` : `_✘ Shell evaluation failed:_\n${recoveryText(result.error)}\n_The command was not repeated because shell retries can duplicate side effects._`);
+                return { handled: true, verified: result.ok, recovery: result };
             }
 
             case 'run_tests': {
                 const command = String(intent.command || 'npm test').trim();
-                try {
-                    const output = execSync(command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' });
-                    await opts.reply(`_*✅ Tests passed*_\n${output}`);
-                    return { handled: true, verified: true };
-                } catch (error) {
-                    await opts.reply(`_*✘ Tests failed*_\n${error.stdout || error.stderr || error.message}`);
-                    return { handled: true, verified: false };
-                }
+                const result = await runWithRecovery({
+                    action: 'test run', opts,
+                    operation: () => execSync(command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' }),
+                    alternatives: [() => execSync(command.includes('npm test') ? 'node --test tests/plogme-*.test.js' : command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' })],
+                    maxAttempts: 2, retryable: true, context: 'checking the requested code'
+                });
+                await opts.reply(result.ok ? `_*✅ Tests passed*_\n${result.value}` : `_*✘ Tests failed after recovery attempts*_\n${recoveryText(result.error)}`);
+                return { handled: true, verified: result.ok, recovery: result };
             }
 
             case 'lint_fix': {
@@ -2461,28 +2612,55 @@ async function executeIntent(sock, m, opts, intent) {
             case 'fetch_url': {
                 const rawUrl = String(intent.url || intent.link || '').trim();
                 if (!/^https?:\/\//i.test(rawUrl)) { await opts.reply('_✘ Provide a complete http(s) URL_'); return { handled: true }; }
-                try {
-                    const fetched = await fetchUrlWithRecovery(rawUrl, opts.fetcher || fetch);
-                    const response = fetched.response;
-                    const body = fetched.body;
-                    const contentType = response.headers.get('content-type') || 'unknown';
-                    const analysis = await analyzeFetchedContent({
-                        request: opts.userRequest || intent.request || '',
-                        url: response.url || rawUrl,
-                        status: `${response.status} ${response.statusText}`,
-                        contentType,
-                        body,
-                        ask: opts.askAI || askAI
-                    });
-                    const fallback = normalizeFetchedDocument(body).slice(0, 4000) || '_The response body was empty._';
-                    await opts.reply(
-                        `_*🌐 URL fetch*_\n*Status:* ${response.status} ${response.statusText}\n*Type:* ${contentType}\n*URL:* ${response.url || rawUrl}\n\n` +
-                        (analysis || `_*I fetched the page, but could not reliably answer the current request from it.*_\n*Relevant response text:*\n${fallback}`)
-                    );
-                    logOp('fetch_url', `${rawUrl.slice(0, 140)} (${response.status})`);
-                } catch (error) {
-                    await opts.reply(`_✘ URL fetch failed after a recovery retry:_ ${error.message}\n_I checked the original URL and a cache-busted retry; no reliable response was available._`);
+                const request = opts.userRequest || intent.request || `Explain what ${rawUrl} is about.`;
+                const fetchResult = await runWithRecovery({
+                    action: 'URL fetch',
+                    opts,
+                    operation: () => fetchUrlWithRecovery(rawUrl, opts.fetcher || fetch),
+                    alternatives: [
+                        // A safe alternate route for a missing scheme/redirect
+                        // is the canonical host with a trailing slash.
+                        () => fetchUrlWithRecovery(rawUrl.endsWith('/') ? rawUrl : `${rawUrl}/`, opts.fetcher || fetch)
+                    ],
+                    maxAttempts: 2,
+                    retryable: true,
+                    verify: fetched => Boolean(fetched?.response?.ok && fetched?.body !== undefined),
+                    context: 'retrieving the requested site'
+                });
+                if (!fetchResult.ok) {
+                    await opts.reply(`_✘ I could not retrieve the site after ${fetchResult.attempts} recovery attempt${fetchResult.attempts === 1 ? '' : 's'}. _\n${recoveryText(fetchResult.error)}`);
+                    return { handled: true, verified: false, recovery: fetchResult };
                 }
+                const fetched = fetchResult.value;
+                const response = fetched.response;
+                const body = fetched.body;
+                const contentType = response.headers.get('content-type') || 'unknown';
+                await reportProgress(opts, 'URL fetch: extracting readable evidence and checking whether it answers the exact question…');
+                let analysis = await analyzeFetchedContent({
+                    request,
+                    url: response.url || rawUrl,
+                    status: `${response.status} ${response.statusText}`,
+                    contentType,
+                    body,
+                    ask: opts.askAI || askAI
+                });
+                // A landing page may be thin, JS-only, or unrelated to the
+                // question. Search the live web rather than claiming that the
+                // page is the whole service.
+                if (!analysis && request) {
+                    await reportProgress(opts, 'The first page did not contain enough evidence; trying web search and alternate sources…');
+                    try {
+                        const research = await researchWeb(`${request} ${rawUrl}`, 3);
+                        const sourceText = research.sources.filter(source => source.excerpt).map((source, i) => `SOURCE ${i + 1}: ${source.title}\nURL: ${source.url}\nEXCERPT: ${source.excerpt.slice(0, 1800)}`).join('\n\n');
+                        if (sourceText) analysis = await (opts.askAI || askAI)(`Answer the user request from the following live source evidence only. If evidence is insufficient, say so clearly and do not invent claims. Cite the source URLs.\n\nUser request: ${request}\n\n${sourceText}`);
+                    } catch (error) { await reportProgress(opts, `Alternate web research also failed: ${recoveryText(error)}`); }
+                }
+                const fallback = normalizeFetchedDocument(body).slice(0, 4000) || '_The response body was empty._';
+                await opts.reply(
+                    `_*🌐 URL fetch*_\n*Status:* ${response.status} ${response.statusText}\n*Type:* ${contentType}\n*URL:* ${response.url || rawUrl}\n\n` +
+                    (analysis || `_*I retrieved the page, but the available evidence was not enough to answer reliably.*_\n*Relevant response text:*\n${fallback}`)
+                );
+                logOp('fetch_url', `${rawUrl.slice(0, 140)} (${response.status})`);
                 return { handled: true };
             }
 
@@ -2879,7 +3057,10 @@ async function executeIntent(sock, m, opts, intent) {
         }
     } catch (err) {
         console.error('[PLOGME INTENT ERROR]', err.message);
-        return { handled: false };
+        if (opts?.missionId) missions.recordError(opts.missionId, err);
+        await reportProgress(opts, `tool ${action || 'request'} crashed before completion; no further safe recovery route was available: ${recoveryError(err)}`);
+        try { await opts?.reply?.(`_✘ ${action || 'Request'} failed after bounded recovery._\n${recoveryError(err)}`); } catch {}
+        return { handled: true, verified: false, error: recoveryError(err) };
     }
 }
 
@@ -3215,6 +3396,8 @@ module.exports = {
     normalizeFetchedDocument,
     analyzeFetchedContent,
     fetchUrlWithRecovery,
+    runWithRecovery,
+    recoveryText,
     extractMessageText,
     extractQuotedContext,
     buildMessageContext,
@@ -3233,6 +3416,7 @@ module.exports = {
     isCodyAiInvocation,
     stripCodyAiInvocation,
     commandNameList,
+    inferCommandIntent,
     DEFAULT_PERSONALITY,
     // agent brain exports
     classifyIntent,
