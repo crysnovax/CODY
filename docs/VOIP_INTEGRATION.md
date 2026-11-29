@@ -15,6 +15,14 @@ CODY_VOIP_ENABLED=false
 PLOGME_VOIP_RESOURCES=call-resources
 CODY_VOIP_AUTO_ANSWER=false
 CODY_VOIP_GREETING=Hello, this is Cody AI. Please speak after the tone.
+CODY_VOIP_ASR_ENABLED=false
+CODY_TINYASR_WASM=/absolute/path/to/tinyasr.wasm
+CODY_TINYASR_MODEL=/absolute/path/to/model.bin
+CODY_TINYASR_VAD=/absolute/path/to/vad.bin
+CODY_TINYASR_LANGUAGE=en
+CODY_VOIP_INPUT_SAMPLE_RATE=16000
+CODY_VOIP_INPUT_CHANNELS=1
+CODY_VOIP_VOICE_RESPONSES=false
 ```
 
 When VOIP is enabled, CODY first reuses a complete local cache. If the files are absent, it downloads the explicit upstream snapshot URLs below into `PLOGME_VOIP_RESOURCES`:
@@ -38,4 +46,17 @@ CODY uses the published beta layers:
 - `voip-tinyasr@0.1.0-beta.0`
 - `voip-tts@0.1.0-beta.0`
 
-The umbrella `plogme-voip` package is still developed in the VOIP monorepo and is not yet published. CODY now reuses the `luna-tts` implementation to generate Opus audio for a call; the generated file is retained until the call ends. TinyASR and the conversational response callback remain the next integration layer after the fixed greeting smoke test.
+The umbrella `plogme-voip` package is still developed in the VOIP monorepo and is not yet published. CODY reuses `luna-tts` for call audio. The Baileys active-call API now exposes `call.writeAudio(Float32Pcm)`, allowing later TTS responses to be queued into the same call instead of restarting it.
+
+## TinyASR live transcription
+
+Set `CODY_VOIP_ASR_ENABLED=true` only after supplying all three TinyASR files. CODY loads the WASM adapter once, converts incoming call audio to mono 16 kHz Float32 PCM, and feeds it to a per-call session. Partial text is logged; `commit` and `turnEnd` events are deduplicated and treated as caller turns. The session is finalized and freed when the call ends.
+
+The response path is separately guarded by `CODY_VOIP_VOICE_RESPONSES=true`. It calls the function installed at `globalThis.__codyGenerateVoipResponse`, synthesizes the returned text with Lunav, converts the resulting audio to 16 kHz Float32 PCM with FFmpeg, and queues it through `call.writeAudio()`. If the model files, response callback, TTS service, or FFmpeg fail, CODY logs the error and leaves the WhatsApp messaging session running.
+
+For the first handset test, use this order:
+
+1. Keep `CODY_VOIP_AUTO_ANSWER=false` and answer manually with `globalThis.__codyAnswerVoipCall()`.
+2. Test the fixed Lunav greeting with ASR disabled.
+3. Enable ASR and confirm partial/final transcripts in the CODY logs.
+4. Install the response callback and enable voice responses only after transcription is stable.

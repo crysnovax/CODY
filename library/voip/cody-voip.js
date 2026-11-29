@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { attachTinyAsr, handleVoiceTurn } = require('./cody-voip-asr');
 
 const asBoolean = (value, fallback = false) => {
     if (value === undefined || value === null || value === '') return fallback;
@@ -36,6 +37,17 @@ async function answerIncomingWithGreeting(transport, info) {
             if (globalThis.__codyActiveVoipCall === call) globalThis.__codyActiveVoipCall = null;
         });
         console.log('[CODY VoIP] Answered incoming call with Lunav greeting:', info.callId);
+        let responseQueue = Promise.resolve();
+        void attachTinyAsr(call, {
+            onPartial: text => console.log('[CODY VOIP] Partial:', text),
+            onTranscript: text => {
+                responseQueue = responseQueue
+                    .then(() => handleVoiceTurn(call, text))
+                    .catch(error => console.error('[CODY VOIP] Voice response failed:', error.message));
+            }
+        }).catch(error => {
+            console.error('[CODY VOIP] TinyASR disabled for this call:', error.message);
+        });
         return call;
     } catch (error) {
         generated.cleanup();
