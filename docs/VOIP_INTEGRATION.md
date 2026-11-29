@@ -4,7 +4,7 @@ CODY remains the owner of the authenticated WhatsApp session. The VOIP capabilit
 
 ## Current phase
 
-The first integration phase is an opt-in passive listener. It starts only when `CODY_VOIP_ENABLED=true`, waits for the existing CODY socket to reach `open`, and then attaches the Plogme `VoipClient`. Incoming calls are captured in `globalThis.__codyPendingVoipCall` and logged. Automatic answering is intentionally disabled until the real handset smoke test and the CODY response/TTS bridge are validated.
+The integration attaches to the existing CODY socket when `CODY_VOIP_ENABLED=true`. It automatically bootstraps the configured runtime assets, captures incoming calls in `globalThis.__codyPendingVoipCall`, and exposes `globalThis.__codyAnswerVoipCall` for a manual owner-controlled answer. Set `CODY_VOIP_AUTO_ANSWER=true` to answer incoming audio calls with a Lunav-generated greeting for the first handset smoke test.
 
 The feature is disabled by default, so existing CODY startup and WhatsApp messaging are unchanged.
 
@@ -13,9 +13,11 @@ The feature is disabled by default, so existing CODY startup and WhatsApp messag
 ```env
 CODY_VOIP_ENABLED=false
 PLOGME_VOIP_RESOURCES=call-resources
+CODY_VOIP_AUTO_ANSWER=false
+CODY_VOIP_GREETING=Hello, this is Cody AI. Please speak after the tone.
 ```
 
-The resources directory must contain the runtime files expected by the Plogme VOIP implementation:
+When VOIP is enabled, CODY first reuses a complete local cache. If the files are absent, it downloads the explicit upstream snapshot URLs below into `PLOGME_VOIP_RESOURCES`:
 
 ```text
 call-resources/
@@ -25,7 +27,7 @@ call-resources/
         └── worker-modules.js
 ```
 
-Keep these runtime assets private and do not expose Chrome remote debugging beyond localhost while obtaining them.
+The URLs can be overridden with `CODY_VOIP_WASM_URL`, `CODY_VOIP_WORKER_URL`, and `CODY_VOIP_LOADER_URL`. These are third-party snapshots of WhatsApp Web's internal runtime, not a stable official API. Pin or mirror reviewed copies for production and do not expose Chrome remote debugging beyond localhost.
 
 ## Installed packages
 
@@ -36,4 +38,4 @@ CODY uses the published beta layers:
 - `voip-tinyasr@0.1.0-beta.0`
 - `voip-tts@0.1.0-beta.0`
 
-The umbrella `plogme-voip` package is still developed in the VOIP monorepo and is not yet published. The next phase will connect its response and TTS callbacks after passive call detection is verified.
+The umbrella `plogme-voip` package is still developed in the VOIP monorepo and is not yet published. CODY now reuses the `luna-tts` implementation to generate Opus audio for a call; the generated file is retained until the call ends. TinyASR and the conversational response callback remain the next integration layer after the fixed greeting smoke test.

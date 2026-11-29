@@ -1,6 +1,5 @@
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 
 const asBoolean = (value, fallback = false) => {
@@ -9,38 +8,81 @@ const asBoolean = (value, fallback = false) => {
 };
 
 const enabled = () => asBoolean(process.env.CODY_VOIP_ENABLED, false);
+const autoAnswer = () => asBoolean(process.env.CODY_VOIP_AUTO_ANSWER, false);
 const resourcesPath = () => path.resolve(process.env.PLOGME_VOIP_RESOURCES || 'call-resources');
+const resourceUrls = () => ({
+    wasmUrl: process.env.CODY_VOIP_WASM_URL || 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/whatsapp.wasm',
+    workerUrl: process.env.CODY_VOIP_WORKER_URL || 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/worker-modules.js',
+    loaderUrl: process.env.CODY_VOIP_LOADER_URL || 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/loader.js'
+});
+const greetingText = () => process.env.CODY_VOIP_GREETING || 'Hello, this is Cody AI. Please speak after the tone.';
 
 let lifecycleSocket = null;
 let stopCurrent = null;
 
+async function answerIncomingWithGreeting(transport, info) {
+    if (info?.isVideo) throw new Error('The first CODY smoke test supports incoming audio calls only.');
+    const { synthesizeLunaSpeech } = require('./luna-tts');
+    const generated = await synthesizeLunaSpeech(greetingText(), { prefix: `cody-call-${info.callId}` });
+    try {
+        const call = await transport.answerIncomingCall(info.callId, {
+            audioSource: generated.path,
+            durationMs: 120000
+        });
+        globalThis.__codyPendingVoipCall = null;
+        globalThis.__codyActiveVoipCall = call;
+        call.once?.('ended', () => {
+            generated.cleanup();
+            if (globalThis.__codyActiveVoipCall === call) globalThis.__codyActiveVoipCall = null;
+        });
+        console.log('[CODY VoIP] Answered incoming call with Lunav greeting:', info.callId);
+        return call;
+    } catch (error) {
+        generated.cleanup();
+        throw error;
+    }
+}
+
+async function answerPendingCall() {
+    const transport = globalThis.__codyVoipTransport;
+    const info = globalThis.__codyPendingVoipCall;
+    if (!transport) throw new Error('CODY VOIP transport is not connected.');
+    if (!info) throw new Error('No incoming CODY VOIP call is pending.');
+    return answerIncomingWithGreeting(transport, info);
+}
+
 async function startForSocket(sock) {
     if (!enabled() || !sock || lifecycleSocket === sock) return null;
+    if (!sock.authState?.creds?.me || !sock.ws) {
+        console.warn('[CODY VoIP] Cannot attach: the supplied socket is not connected.');
+        return null;
+    }
     lifecycleSocket = sock;
 
     const resources = resourcesPath();
-    const required = [
-        path.join(resources, 'assets', 'wasm', 'whatsapp.wasm'),
-        path.join(resources, 'assets', 'wasm', 'worker-modules.js')
-    ];
-    const missing = required.filter(file => !fs.existsSync(file));
-    if (missing.length > 0) {
-        console.warn('[CODY VoIP] Disabled for this socket: missing runtime files:', missing.join(', '));
-        lifecycleSocket = null;
-        return null;
-    }
 
     try {
         const [{ VoipClient }, { PlogmeTransport }] = await Promise.all([
             import('plogme'),
             import('voip-plogme')
         ]);
-        const client = new VoipClient({ sock, resourcesPath: resources });
+        const client = new VoipClient({
+            sock,
+            resourcesPath: resources,
+            autoFetchResources: true,
+            resourceUrls: resourceUrls()
+        });
         const transport = new PlogmeTransport({ client });
 
         transport.on('incomingCall', info => {
             globalThis.__codyPendingVoipCall = info;
             console.log('[CODY VoIP] Incoming call captured:', info.callId, info.peerJid, 'video=' + info.isVideo);
+            if (autoAnswer()) {
+                void answerIncomingWithGreeting(transport, info).catch(error => {
+                    console.error('[CODY VoIP] Automatic answer failed:', error.message);
+                    try { transport.rejectIncomingCall(info.callId); } catch {}
+                });
+            }
         });
         transport.on('videoError', details => {
             console.error('[CODY VoIP] Video error:', details?.error?.message || details);
@@ -53,11 +95,9 @@ async function startForSocket(sock) {
         globalThis.__codyVoipClient = client;
         globalThis.__codyVoipTransport = transport;
         globalThis.__codyVoipSocket = sock;
+        globalThis.__codyAnswerVoipCall = answerPendingCall;
 
-        // Auto-answer is intentionally not enabled by this first integration.
-        // The conversational response/TTS bridge must be tested before callers
-        // can be answered automatically.
-        console.log('[CODY VoIP] Listener attached; automatic answering remains disabled.');
+        console.log('[CODY VoIP] Listener attached; automatic answering:', autoAnswer() ? 'enabled' : 'disabled');
 
         let stopped = false;
         stopCurrent = async () => {
@@ -69,7 +109,9 @@ async function startForSocket(sock) {
             if (globalThis.__codyVoipClient === client) globalThis.__codyVoipClient = null;
             if (globalThis.__codyVoipTransport === transport) globalThis.__codyVoipTransport = null;
             if (globalThis.__codyVoipSocket === sock) globalThis.__codyVoipSocket = null;
+            if (globalThis.__codyAnswerVoipCall === answerPendingCall) globalThis.__codyAnswerVoipCall = null;
             if (globalThis.__codyPendingVoipCall?.callId) globalThis.__codyPendingVoipCall = null;
+            if (globalThis.__codyActiveVoipCall) globalThis.__codyActiveVoipCall = null;
             if (lifecycleSocket === sock) lifecycleSocket = null;
             if (stopCurrent) stopCurrent = null;
         };
@@ -106,7 +148,10 @@ function installCodyVoipLifecycle(sock) {
 module.exports = {
     asBoolean,
     enabled,
+    autoAnswer,
     resourcesPath,
+    resourceUrls,
     startForSocket,
-    installCodyVoipLifecycle
+    installCodyVoipLifecycle,
+    answerPendingCall
 };

@@ -16,14 +16,7 @@ const buildSetupEval = (resourcesPath) => `if (!globalThis.__codyVoipClient) {
   if (typeof sock === 'undefined' || !sock?.authState?.creds?.me || !sock?.ws) {
     throw new Error('CODY eval did not expose its connected Baileys socket as sock.');
   }
-  const fs = await import('node:fs');
-  const path = await import('node:path');
   const resourcesPath = ${JSON.stringify(resourcesPath)};
-  for (const file of ['assets/wasm/whatsapp.wasm', 'assets/wasm/worker-modules.js']) {
-    if (!fs.existsSync(path.join(resourcesPath, file))) {
-      throw new Error('Missing VoIP runtime file: ' + path.join(resourcesPath, file));
-    }
-  }
   try {
     await import('@roamhq/wrtc');
   } catch (error) {
@@ -34,7 +27,16 @@ const buildSetupEval = (resourcesPath) => `if (!globalThis.__codyVoipClient) {
   if (typeof plogme.VoipClient !== 'function' || typeof callApiProbe?.requestVideoUpgrade !== 'function') {
     throw new Error('Installed plogme does not expose ActiveCall.requestVideoUpgrade(). Install the feature build with npm install github:crysnovax/baileys#b535e24, then restart CODY before using this command.');
   }
-  const voice = new plogme.VoipClient({ sock, resourcesPath });
+  const voice = new plogme.VoipClient({
+    sock,
+    resourcesPath,
+    autoFetchResources: true,
+    resourceUrls: {
+      wasmUrl: 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/whatsapp.wasm',
+      workerUrl: 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/worker-modules.js',
+      loaderUrl: 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/loader.js'
+    }
+  });
   voice.on('incomingCall', info => {
     globalThis.__codyPendingVoipCall = info;
     console.log('[CODY VoIP] Incoming call captured:', info.callId, info.peerJid, 'video=' + info.isVideo);

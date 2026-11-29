@@ -46,7 +46,9 @@ test('voipready returns four syntactically valid eval snippets without auto-answ
         assert.doesNotThrow(() => new AsyncFunction('sock', snippet));
     }
 
-    assert.match(snippets[0], /new plogme\.VoipClient\(\{ sock, resourcesPath \}\)/);
+    assert.match(snippets[0], /new plogme\.VoipClient\(\{/);
+    assert.match(snippets[0], /autoFetchResources: true/);
+    assert.match(snippets[0], /baileys-caller\/main\/assets\/wasm\/whatsapp\.wasm/);
     assert.match(snippets[0], /new plogme\.ActiveCall\('__cody_api_check__', \{\}, 0\)/);
     assert.match(snippets[0], /await import\('@roamhq\/wrtc'\)/);
     assert.match(snippets[0], /__codyPendingVoipCall/);
