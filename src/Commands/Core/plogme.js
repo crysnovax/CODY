@@ -2066,6 +2066,18 @@ async function executeIntent(sock, m, opts, intent) {
         opts = { ...opts, sendMessage: opts?.sendMessage || (typeof sock?.sendMessage === 'function' ? sock.sendMessage.bind(sock) : null) };
         intent = intent && typeof intent === 'object' ? intent : {};
         const action = String(intent.action || '').toLowerCase();
+        agentRuntime.assertNotCancelled(opts);
+        const authorization = agentRuntime.authorizeTool(action, {
+            sender: m?.sender || m?.key?.participant || opts.sender,
+            authorized: opts.authorized === true,
+            internal: opts.internal === true,
+            approvalRequired: opts.approvalRequired === true,
+            approved: opts.approved === true
+        });
+        if (!authorization.ok) {
+            await opts.reply?.(`_✘ ${authorization.error}_`);
+            return { handled: true, verified: false, error: authorization.error, code: authorization.code };
+        }
         const plan = action === 'plan' ? agentRuntime.makePlan(intent) : null;
         if (agentRuntime.isDryRun(intent, opts)) {
             const preview = plan || agentRuntime.makePlan(intent);
@@ -2090,6 +2102,8 @@ async function executeIntent(sock, m, opts, intent) {
         switch (action) {
             case 'plan': {
                 if (!plan?.steps?.length) { await opts.reply('_✘ I need at least one valid step to build a plan._'); return { handled: true }; }
+                const planCheck = agentRuntime.validatePlan(plan);
+                if (!planCheck.ok) { await opts.reply(`_✘ Plan rejected:_ ${planCheck.error}`); return { handled: true, verified: false, error: planCheck.error }; }
                 const steps = plan.steps.slice(0, 12);
                 await reportProgress(opts, `plan ready: ${steps.length} staged step${steps.length === 1 ? '' : 's'}; resolving dependencies and parallelizing safe checks…`);
                 const results = new Array(steps.length);
@@ -2098,7 +2112,7 @@ async function executeIntent(sock, m, opts, intent) {
                 const runStep = async (step, index) => {
                     const prior = results.filter(Boolean).slice(-4).map((item, n) => `STEP ${n + 1}: ${JSON.stringify(item).slice(0, 1800)}`).join('\n');
                     const stepOpts = { ...opts, recoveryBudget: Math.min(Number(opts.recoveryBudget || 3), 3), planContext: prior };
-                    return executeIntent(sock, m, stepOpts, { ...step, context: prior });
+                    return agentRuntime.stepResult({ stepId: index, action: step.action, ...(await executeIntent(sock, m, stepOpts, { ...step, context: prior })) });
                 };
                 while (completed.size + failed.size < steps.length) {
                     const ready = steps.map((step, index) => ({ step, index })).filter(({ step, index }) =>
@@ -2114,7 +2128,7 @@ async function executeIntent(sock, m, opts, intent) {
                     const batch = safeBatch ? ready : [ready[0]];
                     await reportProgress(opts, `${safeBatch ? 'running independent read-only steps in parallel' : 'graduating to the next dependent step'}: ${batch.map(item => item.step.action).join(', ')}…`);
                     const batchResults = safeBatch
-                        ? await agentRuntime.runParallel(batch.map(item => () => runStep(item.step, item.index)))
+                        ? await agentRuntime.runParallel(batch.map(item => () => runStep(item.step, item.index)), agentRuntime.MAX_PARALLEL, opts)
                         : [await runStep(batch[0].step, batch[0].index)];
                     batch.forEach(({ index }, offset) => {
                         results[index] = batchResults[offset];
@@ -2749,20 +2763,19 @@ async function executeIntent(sock, m, opts, intent) {
             case 'mission_resume': {
                 const item = missions.getMission(intent.id || intent.mission || intent.missionId);
                 if (!item) { await opts.reply('_✘ Mission not found_'); return { handled: true }; }
+                const control = action === 'mission_resume'
+                    ? missions.recoverMission(item.id, { chat: m.chat, sender: m.sender || opts.sender })
+                    : missions.pauseMission(item.id, { chat: m.chat, sender: m.sender || opts.sender });
+                if (!control.ok) { await opts.reply(`_✘ ${control.error}_`); return { handled: true, verified: false }; }
                 const nextStatus = action === 'mission_pause' ? 'paused' : 'running';
-                if (action === 'mission_resume') missions.recoverMission(item.id);
-                else {
-                    missions.updateMission(item.id, { status: nextStatus });
-                    missions.addEvent(item.id, nextStatus, `Mission ${nextStatus}`);
-                }
                 await opts.reply(`_*${nextStatus === 'paused' ? '⏸️' : '▶️'} ${item.id}: ${nextStatus.toUpperCase()}*_`);
-                return { handled: true };
+                return { handled: true, verified: true };
             }
 
             case 'mission_rollback': {
                 const item = missions.getMission(intent.id || intent.mission || intent.missionId);
                 if (!item) { await opts.reply('_✘ Mission not found_'); return { handled: true }; }
-                const result = missions.rollbackMission(item.id, intent.snapshot);
+                const result = missions.rollbackMission(item.id, intent.snapshot, { chat: m.chat, sender: m.sender || opts.sender, compareAndSwap: intent.compareAndSwap === true, expectedHashes: intent.expectedHashes });
                 await opts.reply(result.ok ? `_*↶ Rollback complete:*_ ${item.id}\n${result.files.join('\n') || 'No files restored'}` : `_✘ Rollback failed:_ ${result.error}`);
                 return { handled: true };
             }
@@ -2866,9 +2879,14 @@ async function executeIntent(sock, m, opts, intent) {
                 if (!jid || !message) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
                 const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
                 if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
+                const sendKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
+                const claim = agentRuntime.claimIdempotency(sendKey, JSON.stringify({ jid, message }));
+                if (!claim.fresh) { await opts.reply(`_*↩️ Duplicate send suppressed*_\n*Message ID:* ${claim.result?.messageId || 'already delivered'}`); return { handled: true, verified: true, duplicate: true, result: claim.result }; }
                 const sent = await sender(jid, { text: message });
+                const delivery = { messageId: sent?.key?.id || null, jid };
+                agentRuntime.completeIdempotency(sendKey, delivery);
                 await opts.reply(`_*✅ Message sent to*_ ${jid}${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
-                return { handled: true };
+                return { handled: true, verified: Boolean(sent), outputs: delivery };
             }
 
             case 'make_poll': {
@@ -2877,9 +2895,15 @@ async function executeIntent(sock, m, opts, intent) {
                 if (!question || options.length < 2) { await opts.reply('_✘ A poll needs a question and at least two options_'); return { handled: true }; }
                 const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
                 if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
-                const sent = await sender(String(intent.jid || intent.to || m.chat), { poll: { name: question, values: options, selectableCount: Number(intent.selectableCount || 1) } });
+                const jid = String(intent.jid || intent.to || m.chat);
+                const poll = { name: question, values: options, selectableCount: Number(intent.selectableCount || 1) };
+                const pollKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
+                const claim = agentRuntime.claimIdempotency(pollKey, JSON.stringify({ jid, poll }));
+                if (!claim.fresh) { await opts.reply('_*↩️ Duplicate poll suppressed*_'); return { handled: true, verified: true, duplicate: true }; }
+                const sent = await sender(jid, { poll });
+                agentRuntime.completeIdempotency(pollKey, { messageId: sent?.key?.id || null, jid });
                 await opts.reply(`_*✅ Poll sent*_${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
-                return { handled: true };
+                return { handled: true, verified: Boolean(sent), outputs: { messageId: sent?.key?.id || null, jid } };
             }
 
             case 'remember_fact': {
@@ -3171,6 +3195,8 @@ async function execute(sock, m, opts) {
         }
 
         const privileged = await isPrivileged(sock, m);
+        agentOpts.sender = m.sender || m.key?.participant || '';
+        agentOpts.authorized = privileged === true;
         // PLOGME is CODY's protected control brain, not a public chatbot.
         // Non-owner/dual/sudo messages may enrich passive context, but they
         // must never reach a classifier, tool, or control path. The sole
