@@ -11,9 +11,42 @@ const plogme = require('../src/Commands/Core/plogme.js');
 const agentRuntime = require('../src/Commands/Core/plogme-agent-runtime.js');
 
 const transient = [missions.STORE_FILE, path.join(process.cwd(), 'database', 'plogme_project_index.json')];
+const profileFile = path.join(process.cwd(), 'database', 'plogme_profiles.json');
+const originalProfile = fs.existsSync(profileFile) ? fs.readFileSync(profileFile) : null;
 
 test.after(() => {
     for (const file of transient) { try { fs.unlinkSync(file); } catch {} }
+    if (originalProfile) fs.writeFileSync(profileFile, originalProfile);
+    else try { fs.unlinkSync(profileFile); } catch {}
+});
+
+test('Stage 1 tools are registered in the existing privileged catalog', () => {
+    const names = new Set(agentRuntime.toolCatalog().map(tool => tool.name));
+    for (const name of ['fetch_url', 'api_inspector', 'env_check', 'search_web_v2', 'read_file', 'send_message', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'get_user_info']) {
+        assert.equal(names.has(name), true, `${name} is missing from the tool catalog`);
+        assert.equal(agentRuntime.toolInfo(name).privileged, true);
+    }
+});
+
+test('Stage 1 Plogme actions read files, remember facts, and send polls through the existing dispatcher', async () => {
+    const replies = [];
+    const sent = [];
+    const chat = `plogme-stage1-${process.pid}@g.us`;
+    const sock = {
+        sendMessage: async (jid, payload) => { sent.push({ jid, payload }); return { key: { id: 'stage1-message-1' } }; }
+    };
+    const opts = { reply: async value => replies.push(String(value)), sendMessage: sock.sendMessage };
+    const read = await plogme.executeIntent(sock, { chat }, opts, { action: 'read_file', path: 'package.json' });
+    assert.equal(read.handled, true);
+    assert.match(replies.at(-1), /CODY-AI/);
+    const remembered = await plogme.executeIntent(sock, { chat }, opts, { action: 'remember_fact', fact: 'Stage 1 profile fact' });
+    assert.equal(remembered.handled, true);
+    const recalled = await plogme.executeIntent(sock, { chat }, opts, { action: 'recall_fact', topic: 'Stage 1' });
+    assert.match(replies.at(-1), /Stage 1 profile fact/);
+    assert.equal(recalled.handled, true);
+    const poll = await plogme.executeIntent(sock, { chat }, opts, { action: 'make_poll', question: 'Who will win?', options: ['Cody', 'Plogme'] });
+    assert.equal(poll.handled, true);
+    assert.deepEqual(sent.at(-1).payload.poll.values, ['Cody', 'Plogme']);
 });
 
 test('mission store persists steps, events, snapshots, and rollback', () => {

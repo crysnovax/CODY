@@ -31,10 +31,23 @@ const TOOL_REGISTRY = Object.freeze({
     antis: { risk: 'medium', mutating: true, description: 'Change anti-abuse protection settings.' },
     search_file: { risk: 'low', readonly: true, description: 'Search workspace files.' },
     search_code: { risk: 'low', readonly: true, description: 'Search source code.' },
-    search_web: { risk: 'low', readonly: true, description: 'Search the web.' },
+    search_web: { risk: 'low', readonly: true, privileged: true, description: 'Search the web.' },
+    search_web_v2: { risk: 'low', readonly: true, privileged: true, description: 'Search the web with the current Plogme web-search path.' },
+    fetch_url: { risk: 'medium', readonly: true, privileged: true, description: 'Fetch and inspect a URL response.' },
+    api_inspector: { risk: 'medium', readonly: true, privileged: true, description: 'Inspect an API homepage, documentation, or OpenAPI description.' },
+    env_check: { risk: 'low', readonly: true, privileged: true, description: 'Check whether a named environment key is present without exposing its value.' },
     health: { risk: 'low', readonly: true, description: 'Run health checks.' },
     project_index: { risk: 'low', readonly: true, description: 'Build a project index.' },
     inspect_media: { risk: 'low', readonly: true, description: 'Inspect quoted media.' },
+    read_file: { risk: 'low', readonly: true, privileged: true, description: 'Read a workspace text file.' },
+    list_files: { risk: 'low', readonly: true, privileged: true, description: 'List workspace files.' },
+    send_message: { risk: 'medium', mutating: true, privileged: true, description: 'Send a message to a selected chat.' },
+    make_poll: { risk: 'medium', mutating: true, privileged: true, description: 'Send a WhatsApp poll.' },
+    get_group_info: { risk: 'low', readonly: true, privileged: true, description: 'Inspect group metadata.' },
+    get_participants: { risk: 'low', readonly: true, privileged: true, description: 'List group participants.' },
+    remember_fact: { risk: 'low', mutating: true, privileged: true, description: 'Remember a project or user fact.' },
+    recall_fact: { risk: 'low', readonly: true, privileged: true, description: 'Recall stored project or user facts.' },
+    get_user_info: { risk: 'low', readonly: true, privileged: true, description: 'Read stored profile information for a user.' },
     send_file: { risk: 'low', readonly: true, description: 'Prepare and deliver a file.' },
     make_pdf: { risk: 'medium', mutating: true, verifiable: true, description: 'Generate a PDF artifact.' },
     zip: { risk: 'medium', mutating: true, verifiable: true, description: 'Generate a ZIP artifact.' }
@@ -85,7 +98,9 @@ function verifyTool(action, details = {}) {
 function rememberProfile(chat, category, value, metadata = {}) {
     const profiles = readJson(PROFILE_FILE, {});
     const key = String(chat || 'global');
-    if (!profiles[key] || typeof profiles[key] !== 'object') profiles[key] = { preferences: {}, facts: [], safety: [], project: {} };
+    if (!profiles[key] || typeof profiles[key] !== 'object') profiles[key] = { preferences: [], facts: [], safety: [], project: {} };
+    for (const bucket of ['preferences', 'facts', 'safety']) if (!Array.isArray(profiles[key][bucket])) profiles[key][bucket] = profiles[key][bucket] == null ? [] : [String(profiles[key][bucket])];
+    if (!profiles[key].project || typeof profiles[key].project !== 'object' || Array.isArray(profiles[key].project)) profiles[key].project = {};
     const bucket = ['preferences', 'facts', 'safety', 'project'].includes(category) ? category : 'preferences';
     if (bucket === 'project') profiles[key].project = { ...profiles[key].project, [String(metadata.key || 'note')]: String(value) };
     else profiles[key][bucket] = [...new Set([...(profiles[key][bucket] || []), String(value).slice(0, 1000)])].slice(-100);
@@ -94,7 +109,10 @@ function rememberProfile(chat, category, value, metadata = {}) {
 }
 function getProfile(chat) {
     const profiles = readJson(PROFILE_FILE, {});
-    return profiles[String(chat || 'global')] || { preferences: [], facts: [], safety: [], project: {} };
+    const profile = profiles[String(chat || 'global')] || { preferences: [], facts: [], safety: [], project: {} };
+    for (const bucket of ['preferences', 'facts', 'safety']) if (!Array.isArray(profile[bucket])) profile[bucket] = profile[bucket] == null ? [] : [String(profile[bucket])];
+    if (!profile.project || typeof profile.project !== 'object' || Array.isArray(profile.project)) profile.project = {};
+    return profile;
 }
 
 async function runParallel(tasks, limit = MAX_PARALLEL) {

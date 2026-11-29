@@ -1532,9 +1532,10 @@ const KNOWN_ACTIONS = new Set([
     'set_pp', 'group_pp', 'group_name', 'kick', 'promote', 'demote',
     'mute_user', 'unmute_user', 'mutesch', 'antis', 'plogme_mode',
     // FIX12-08-26: file delivery — send files, generate PDFs, zip archives
-    'send_file', 'make_pdf', 'zip', 'search_file', 'search_code', 'search_web', 'environment', 'create_tool',
+    'send_file', 'make_pdf', 'zip', 'search_file', 'search_code', 'search_web', 'search_web_v2', 'fetch_url', 'api_inspector', 'env_check', 'environment', 'create_tool',
     'mission_create', 'mission_list', 'mission_status', 'mission_pause', 'mission_resume', 'mission_rollback',
-    'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'rename_file',
+    'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'read_file', 'rename_file',
+    'send_message', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'get_user_info',
     'plan', 'isolated_command', 'tool_catalog',
 ]);
 
@@ -1607,6 +1608,9 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "send/attach/share the file X" / "send me the pdf" / "send the file" -> {"action":"send_file","path":"<path>"}\n` +
         `- "find/search for X in my files/code" -> {"action":"search_file"|"search_code","query":"X"}\n` +
         `- "search the web for X" -> {"action":"search_web","query":"X"}\n` +
+        `- "fetch/open/inspect this URL" -> {"action":"fetch_url","url":"https://..."}\n` +
+        `- "inspect/check this API" -> {"action":"api_inspector","url":"https://..."}\n` +
+        `- "check .env for KEY" -> {"action":"env_check","key":"KEY"}\n` +
         `- "what is the bot environment/status" -> {"action":"environment"}\n` +
         `- "create a tool for X" -> {"action":"create_tool","name":"<name>","content":"<full JS module>"}\n` +
         `- "plan/start/track this task" -> {"action":"mission_create","objective":"<goal>","plan":["<step>"]}\n` +
@@ -1617,6 +1621,11 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "research X on the web" -> {"action":"research_web","query":"X"}\n` +
         `- "inspect/analyze this image, video, audio, or document" -> {"action":"inspect_media"}\n` +
         `- "list/scan/show files in the bot folder or panel" -> {"action":"list_files","path":"<optional relative folder>"}\n` +
+        `- "read/show/open this file" -> {"action":"read_file","path":"<relative path>"}\n` +
+        `- "send this message to <chat>" -> {"action":"send_message","jid":"<jid>","text":"<text>"}\n` +
+        `- "send a poll" -> {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
+        `- "show group info/participants" -> use get_group_info or get_participants\n` +
+        `- "remember/recall this fact" -> use remember_fact or recall_fact\n` +
         `- "rename X to Y" -> {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
         `- "make/generate/create a PDF from X" / "convert X to pdf" / "write a pdf about/on X" -> {"action":"make_pdf","path":"<path or topic>"} (or "content":"<text>" for pasted text)\n` +
         `- "zip/compress these files" -> {"action":"zip","files":["<path1>","<path2>"]}\n` +
@@ -1647,13 +1656,16 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"mutesch","start":"5pm","end":"10am","repeat":"daily|once"}\n` +
         `- {"action":"antis","state":"on|off"} {"action":"plogme_mode","mode":"all|tag"}\n` +
         `- {"action":"send_file","path":"<path>"} {"action":"make_pdf","path":"<path>"|"content":"<text>"} {"action":"zip","files":["<path1>"]}\n` +
-        `- {"action":"search_file"|"search_code","query":"<text>"} {"action":"search_web","query":"<text>"}\n` +
+        `- {"action":"search_file"|"search_code","query":"<text>"} {"action":"search_web"|"search_web_v2","query":"<text>"}\n` +
+        `- {"action":"fetch_url","url":"https://..."} {"action":"api_inspector","url":"https://..."} {"action":"env_check","key":"<name>"}\n` +
         `- {"action":"environment"} {"action":"create_tool","name":"<name>","content":"<full JS module>"}\n` +
         `- {"action":"mission_create","objective":"<goal>","plan":["<step>"]} {"action":"mission_list"} {"action":"mission_status","id":"<id>"}\n` +
         `- {"action":"mission_pause|mission_resume|mission_rollback","id":"<id>"}\n` +
         `- {"action":"dependency_status|suggest_dependency|install_dependency","package":"<name>"}\n` +
         `- {"action":"project_index"} {"action":"health"} {"action":"research_web","query":"<topic>"} {"action":"inspect_media"}\n` +
-        `- {"action":"list_files","path":"<relative folder>"} {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
+        `- {"action":"list_files","path":"<relative folder>"} {"action":"read_file","path":"<relative file>"} {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
+        `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
+        `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"remember_fact","fact":"<fact>"} {"action":"recall_fact","topic":"<topic>"}\n` +
         `- {"action":"plan","goal":"<goal>","steps":[{"action":"<action>","dependsOn":[]}],"dryRun":true|false}\n` +
         `- {"action":"isolated_command","command":"<executable>","args":["<arg>"],"timeout":20000}\n` +
         `- {"action":"chat","reply":"<your short reply>"}\n\n` +
@@ -2216,7 +2228,7 @@ async function executeIntent(sock, m, opts, intent) {
 
             case 'plogme_mode': {
                 const modeArg = String(intent.mode || '').toLowerCase();
-                if (modeArg !== 'all' && modeArg !== 'tag') { await opts.reply('_✘ Mode must be all or tag_'); return { handled: true }; }
+                if (!['all', 'tag', 'contribute'].includes(modeArg)) { await opts.reply('_✘ Mode must be all, tag, or contribute_'); return { handled: true }; }
                 setMode(m.chat, modeArg);
                 await opts.reply(`_*✐ Mode ${modeArg.toUpperCase()}*_`);
                 return { handled: true };
@@ -2235,7 +2247,8 @@ async function executeIntent(sock, m, opts, intent) {
                 return { handled: true };
             }
 
-            case 'search_web': {
+            case 'search_web':
+            case 'search_web_v2': {
                 const query = String(intent.query || intent.text || '').trim();
                 if (!query) { await opts.reply('_✘ Tell me what to search for on the web_'); return { handled: true }; }
                 try {
@@ -2250,6 +2263,62 @@ async function executeIntent(sock, m, opts, intent) {
                 } catch (err) {
                     await opts.reply(`_✘ Web search failed:_ ${err.message}`);
                 }
+                return { handled: true };
+            }
+
+            case 'fetch_url': {
+                const rawUrl = String(intent.url || intent.link || '').trim();
+                if (!/^https?:\/\//i.test(rawUrl)) { await opts.reply('_✘ Provide a complete http(s) URL_'); return { handled: true }; }
+                try {
+                    const response = await fetch(rawUrl, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
+                    const body = await response.text();
+                    const contentType = response.headers.get('content-type') || 'unknown';
+                    await opts.reply(`_*🌐 URL fetch*_\n*Status:* ${response.status} ${response.statusText}\n*Type:* ${contentType}\n*URL:* ${response.url || rawUrl}\n\n${body}`);
+                    logOp('fetch_url', `${rawUrl.slice(0, 140)} (${response.status})`);
+                } catch (error) {
+                    await opts.reply(`_✘ URL fetch failed:_ ${error.message}`);
+                }
+                return { handled: true };
+            }
+
+            case 'api_inspector': {
+                const rawUrl = String(intent.url || intent.link || '').trim().replace(/\/$/, '');
+                if (!/^https?:\/\//i.test(rawUrl)) { await opts.reply('_✘ Provide a complete API URL_'); return { handled: true }; }
+                const candidates = [rawUrl, `${rawUrl}/openapi.json`, `${rawUrl}/swagger.json`, `${rawUrl}/docs`];
+                const results = [];
+                for (const candidate of [...new Set(candidates)]) {
+                    try {
+                        const response = await fetch(candidate, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
+                        const body = await response.text();
+                        let parsed = null;
+                        try { parsed = JSON.parse(body); } catch {}
+                        const paths = parsed?.paths ? Object.keys(parsed.paths) : [];
+                        results.push({ url: candidate, status: response.status, type: response.headers.get('content-type') || 'unknown', size: body.length, paths });
+                    } catch (error) {
+                        results.push({ url: candidate, error: error.message });
+                    }
+                }
+                const rendered = results.map(item => {
+                    const detail = item.error ? `error: ${item.error}` : `${item.status}, ${item.type}, ${item.size} chars${item.paths.length ? `, paths: ${item.paths.slice(0, 80).join(', ')}` : ''}`;
+                    return `• ${item.url}\n  ${detail}`;
+                }).join('\n');
+                await opts.reply(`_*🔎 API inspection*_\n*Base:* ${rawUrl}\n\n${rendered}`);
+                logOp('api_inspector', rawUrl);
+                return { handled: true };
+            }
+
+            case 'env_check': {
+                const key = String(intent.key || intent.name || '').trim();
+                if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) { await opts.reply('_✘ Provide an environment key name_'); return { handled: true }; }
+                let present = Boolean(process.env[key]);
+                if (!present) {
+                    try {
+                        const envText = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
+                        const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        present = envText.split(/\r?\n/).some(line => new RegExp(`^\\s*${escapedKey}\\s*=`).test(line) && !/^\s*#/.test(line));
+                    } catch {}
+                }
+                await opts.reply(`_*Environment key*_\n*${key}:* ${present ? 'YES' : 'NO'}`);
                 return { handled: true };
             }
 
@@ -2374,6 +2443,78 @@ async function executeIntent(sock, m, opts, intent) {
                 const files = allFiles.slice(0, 120);
                 const relativeFiles = files.map(file => path.relative(ROOT, file) || path.basename(file));
                 await opts.reply(`_*🗂️ LIVE WORKSPACE FILES*_\n*Runtime root:* \`${ROOT}\`\n*Folder:* \`${path.relative(ROOT, base) || '.'}\`\n*Files found:* ${allFiles.length}${allFiles.length > 120 ? ' (first 120 shown)' : ''}\n\n${relativeFiles.length ? relativeFiles.map(file => `• ${file}`).join('\n') : '_No files found._'}`);
+                return { handled: true };
+            }
+
+            case 'read_file': {
+                const requested = String(intent.path || intent.file || '').trim();
+                const resolved = resolveReadPath(requested);
+                if (!resolved || !fs.statSync(resolved.abs).isFile()) { await opts.reply(`_✘ File not found inside the live workspace:_ ${requested}`); return { handled: true }; }
+                try {
+                    const content = fs.readFileSync(resolved.abs, 'utf8');
+                    await opts.reply(`_*📄 ${resolved.display}*_\n\n${content}`);
+                    return { handled: true };
+                } catch (error) {
+                    await opts.reply(`_✘ File read failed:_ ${error.message}`);
+                    return { handled: true };
+                }
+            }
+
+            case 'get_group_info':
+            case 'get_participants': {
+                if (!m.isGroup || typeof sock?.groupMetadata !== 'function') { await opts.reply('_✘ Group metadata is only available in a group with groupMetadata support_'); return { handled: true }; }
+                try {
+                    const metadata = await sock.groupMetadata(m.chat);
+                    if (action === 'get_participants') {
+                        const participants = (metadata.participants || []).map((item, index) => `${index + 1}. ${item.id || item.jid || 'unknown'}${item.admin ? ` (${item.admin})` : ''}`).join('\n');
+                        await opts.reply(`_*👥 ${metadata.subject || m.chat} participants (${metadata.participants?.length || 0})*_\n${participants || '_No participants returned._'}`);
+                    } else {
+                        await opts.reply(`_*👥 GROUP INFO*_\n*Subject:* ${metadata.subject || '_unnamed_'}\n*JID:* ${m.chat}\n*Participants:* ${metadata.participants?.length || 0}\n*Owner:* ${metadata.owner || '_unknown_'}\n*Description:* ${metadata.desc || '_none_'}`);
+                    }
+                } catch (error) {
+                    await opts.reply(`_✘ Group metadata failed:_ ${error.message}`);
+                }
+                return { handled: true };
+            }
+
+            case 'send_message': {
+                const jid = String(intent.jid || intent.to || m.chat || '').trim();
+                const message = String(intent.text || intent.message || intent.body || '').trim();
+                if (!jid || !message) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
+                const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
+                if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
+                const sent = await sender(jid, { text: message });
+                await opts.reply(`_*✅ Message sent to*_ ${jid}${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
+                return { handled: true };
+            }
+
+            case 'make_poll': {
+                const question = String(intent.question || intent.name || intent.text || '').trim();
+                const options = (Array.isArray(intent.options) ? intent.options : String(intent.options || '').split(/\s*[,|]\s*/)).map(String).map(value => value.trim()).filter(Boolean);
+                if (!question || options.length < 2) { await opts.reply('_✘ A poll needs a question and at least two options_'); return { handled: true }; }
+                const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
+                if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
+                const sent = await sender(String(intent.jid || intent.to || m.chat), { poll: { name: question, values: options, selectableCount: Number(intent.selectableCount || 1) } });
+                await opts.reply(`_*✅ Poll sent*_${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
+                return { handled: true };
+            }
+
+            case 'remember_fact': {
+                const fact = String(intent.fact || intent.text || intent.value || '').trim();
+                if (!fact) { await opts.reply('_✘ Tell me what to remember_'); return { handled: true }; }
+                const category = ['preferences', 'facts', 'safety', 'project'].includes(String(intent.category || '').toLowerCase()) ? String(intent.category).toLowerCase() : 'facts';
+                agentRuntime.rememberProfile(m.chat, category, fact, { key: intent.key || 'note' });
+                await opts.reply(`_*✅ Remembered:*_ ${fact}`);
+                return { handled: true };
+            }
+
+            case 'recall_fact':
+            case 'get_user_info': {
+                const profile = agentRuntime.getProfile(m.chat);
+                const topic = String(intent.topic || intent.query || '').toLowerCase();
+                const facts = [...(profile.facts || []), ...(profile.preferences || []), ...(profile.safety || [])].filter(value => !topic || value.toLowerCase().includes(topic));
+                const project = Object.entries(profile.project || {}).map(([key, value]) => `${key}: ${value}`);
+                await opts.reply(`_*🧠 ${action === 'get_user_info' ? 'Stored user/project profile' : 'Recalled facts'}*_\n${facts.concat(project).map(value => `• ${value}`).join('\n') || '_No matching facts stored._'}`);
                 return { handled: true };
             }
 
