@@ -75,6 +75,39 @@ test('creator intent requires an explicit current request and the VCF contains a
     assert.match(vcard, /URL:https:\/\/crysnovax\.com/);
 });
 
+test('URL fetch retries transient failures and answers from the document instead of dumping raw HTML', async () => {
+    let attempts = 0;
+    const fetched = await plogme.fetchUrlWithRecovery('https://example.test/docs', async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('temporary network failure');
+        return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            url: 'https://example.test/docs?_plogme_retry=1',
+            headers: { get: () => 'text/html' },
+            text: async () => '<html><body><h1>API</h1><p>There are 12 public endpoints.</p><script>hidden()</script></body></html>'
+        };
+    });
+    assert.equal(attempts, 2);
+    assert.match(plogme.normalizeFetchedDocument(fetched.body), /12 public endpoints/);
+    assert.doesNotMatch(plogme.normalizeFetchedDocument(fetched.body), /hidden/);
+
+    const answer = await plogme.analyzeFetchedContent({
+        request: 'How many endpoints does it have?',
+        url: fetched.response.url,
+        status: '200 OK',
+        contentType: 'text/html',
+        body: fetched.body,
+        ask: async prompt => {
+            assert.match(prompt, /How many endpoints does it have\?/);
+            assert.match(prompt, /12 public endpoints/);
+            return 'The page states that it has 12 public endpoints.';
+        }
+    });
+    assert.equal(answer, 'The page states that it has 12 public endpoints.');
+});
+
 test('memory persists sender metadata, long-term continuity, and ignores duplicate message delivery', () => {
     plogme.clearMemory(chat);
     for (let i = 0; i < 60; i++) {

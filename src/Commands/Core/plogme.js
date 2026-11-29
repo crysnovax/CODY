@@ -1887,6 +1887,62 @@ async function sendFileCommandAction(sock, m, opts, intent) {
                 return { handled: true };
 }
 
+function normalizeFetchedDocument(body) {
+    return String(body || '')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&#x27;|&#39;/gi, "'")
+        .replace(/&quot;/gi, '"')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 18000);
+}
+
+async function analyzeFetchedContent({ request, url, status, contentType, body, ask = askAI }) {
+    const question = String(request || '').trim();
+    if (!question || typeof ask !== 'function') return null;
+    const documentText = normalizeFetchedDocument(body);
+    if (!documentText) return null;
+    const prompt = [
+        'You are Plogme, analyzing a document fetched for the current authorized user request.',
+        'Answer the current request from the fetched document; do not dump raw HTML.',
+        'If the document does not contain enough evidence, reply with exactly [INSUFFICIENT_EVIDENCE].',
+        'Do not invent endpoint counts, routes, APIs, or other facts. State what was found and what is missing.',
+        `Current request: ${question.slice(0, 1600)}`,
+        `Fetched URL: ${url}`,
+        `HTTP: ${status}; content type: ${contentType}`,
+        `Document text:\n${documentText}`
+    ].join('\n\n');
+    const answer = await ask(prompt).catch(() => null);
+    const clean = normalizePlogmeFormatting(sanitizeMemoryContent(answer || '')).trim();
+    if (!clean || /^\[INSUFFICIENT_EVIDENCE\]$/i.test(clean)) return null;
+    return clean;
+}
+
+async function fetchUrlWithRecovery(rawUrl, fetcher = fetch) {
+    const candidates = [rawUrl];
+    // A cache-busting second request is useful for transient proxy/CDN failures
+    // while preserving the original URL and request semantics.
+    const separator = rawUrl.includes('?') ? '&' : '?';
+    candidates.push(`${rawUrl}${separator}_plogme_retry=1`);
+    let lastError = null;
+    for (const candidate of candidates) {
+        try {
+            const response = await fetcher(candidate, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
+            const body = await response.text();
+            if (response.ok) return { response, body, attemptedUrl: candidate };
+            lastError = new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError || new Error('URL fetch failed without a response');
+}
+
 async function executeIntent(sock, m, opts, intent) {
     try {
         opts = { ...opts, sendMessage: opts?.sendMessage || (typeof sock?.sendMessage === 'function' ? sock.sendMessage.bind(sock) : null) };
@@ -2406,13 +2462,26 @@ async function executeIntent(sock, m, opts, intent) {
                 const rawUrl = String(intent.url || intent.link || '').trim();
                 if (!/^https?:\/\//i.test(rawUrl)) { await opts.reply('_✘ Provide a complete http(s) URL_'); return { handled: true }; }
                 try {
-                    const response = await fetch(rawUrl, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
-                    const body = await response.text();
+                    const fetched = await fetchUrlWithRecovery(rawUrl, opts.fetcher || fetch);
+                    const response = fetched.response;
+                    const body = fetched.body;
                     const contentType = response.headers.get('content-type') || 'unknown';
-                    await opts.reply(`_*🌐 URL fetch*_\n*Status:* ${response.status} ${response.statusText}\n*Type:* ${contentType}\n*URL:* ${response.url || rawUrl}\n\n${body}`);
+                    const analysis = await analyzeFetchedContent({
+                        request: opts.userRequest || intent.request || '',
+                        url: response.url || rawUrl,
+                        status: `${response.status} ${response.statusText}`,
+                        contentType,
+                        body,
+                        ask: opts.askAI || askAI
+                    });
+                    const fallback = normalizeFetchedDocument(body).slice(0, 4000) || '_The response body was empty._';
+                    await opts.reply(
+                        `_*🌐 URL fetch*_\n*Status:* ${response.status} ${response.statusText}\n*Type:* ${contentType}\n*URL:* ${response.url || rawUrl}\n\n` +
+                        (analysis || `_*I fetched the page, but could not reliably answer the current request from it.*_\n*Relevant response text:*\n${fallback}`)
+                    );
                     logOp('fetch_url', `${rawUrl.slice(0, 140)} (${response.status})`);
                 } catch (error) {
-                    await opts.reply(`_✘ URL fetch failed:_ ${error.message}`);
+                    await opts.reply(`_✘ URL fetch failed after a recovery retry:_ ${error.message}\n_I checked the original URL and a cache-busted retry; no reliable response was available._`);
                 }
                 return { handled: true };
             }
@@ -3143,6 +3212,9 @@ module.exports = {
     creatorVcard,
     sendCreatorContact,
     CREATOR_CONTACT,
+    normalizeFetchedDocument,
+    analyzeFetchedContent,
+    fetchUrlWithRecovery,
     extractMessageText,
     extractQuotedContext,
     buildMessageContext,
