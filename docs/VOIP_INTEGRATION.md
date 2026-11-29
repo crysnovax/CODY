@@ -52,7 +52,7 @@ The umbrella `plogme-voip` package is still developed in the VOIP monorepo and i
 
 Set `CODY_VOIP_ASR_ENABLED=true` only after supplying all three TinyASR files. CODY loads the WASM adapter once, converts incoming call audio to mono 16 kHz Float32 PCM, and feeds it to a per-call session. Partial text is logged; `commit` and `turnEnd` events are deduplicated and treated as caller turns. The session is finalized and freed when the call ends.
 
-The response path is separately guarded by `CODY_VOIP_VOICE_RESPONSES=true`. It calls the function installed at `globalThis.__codyGenerateVoipResponse`, synthesizes the returned text with Lunav, converts the resulting audio to 16 kHz Float32 PCM with FFmpeg, and queues it through `call.writeAudio()`. If the model files, response callback, TTS service, or FFmpeg fail, CODY logs the error and leaves the WhatsApp messaging session running.
+The response path is separately guarded by `CODY_VOIP_VOICE_RESPONSES=true`. It uses CODY's existing `askAI` helper by default; deployments may override it with `globalThis.__codyGenerateVoipResponse`. The returned text is synthesized with Lunav, converted to 16 kHz Float32 PCM with FFmpeg, and queued through `call.writeAudio()`. If the model files, response engine, TTS service, or FFmpeg fail, CODY logs the error and leaves the WhatsApp messaging session running.
 
 For the first handset test, use this order:
 
