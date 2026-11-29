@@ -170,6 +170,20 @@ test('natural-language mention status resolves to the real mention command', asy
     assert.match(inferred.args, /status/i);
 });
 
+test('polite mention-status requests bypass the AI classifier and never resolve to x', async () => {
+    const replies = [];
+    const { registerCommand } = require('../src/Plugin/crysCmd');
+    registerCommand({
+        name: 'mention', alias: ['tagme'],
+        execute: async (sock, m, { args, reply }) => reply(args[0] === '-status' ? 'MENTION STATUS: ON' : 'wrong subcommand')
+    });
+    const handled = await plogme.handleControlIntent({}, { chat: '12345@s.whatsapp.net' }, {
+        reply: async value => replies.push(String(value))
+    }, 'Please Run mention status now');
+    assert.equal(handled, true);
+    assert.deepEqual(replies, ['MENTION STATUS: ON']);
+});
+
 test('PLOGME narration keeps deterministic fallback text when disabled', async () => {
     const replies = [];
     const opts = plogme.withNaturalToolNarration({

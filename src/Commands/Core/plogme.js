@@ -1436,6 +1436,21 @@ async function handleControlIntent(sock, m, opts, text) {
         return true;
     }
 
+    // Keep mention-status queries deterministic. Without this fast path,
+    // polite phrasing such as "Please Run mention status now" falls through
+    // to the LLM classifier, which can hallucinate an unrelated command.
+    const mentionStatusMatch = text.match(
+        /^(?:(?:please|pls|kindly)\s+)?(?:(?:can|could)\s+you\s+)?(?:run|execute|check|show|get)\s+(?:(?:my|the)\s+)?(?:current\s+)?mention\s+(?:-)?status(?:\s+now)?[.!?]*$/i
+    );
+    if (mentionStatusMatch) {
+        const { getCommand } = require('../../Plugin/crysCmd');
+        if (getCommand('mention')) {
+            const result = await runCommandAction(sock, m, opts, 'mention -status');
+            if (result !== true) await opts.reply(result);
+            return true;
+        }
+    }
+
     // run / execute a command
     const runMatch = text.match(/^(?:plogme\s+)?(?:run|execute|do)\s+(.+)$/i);
     if (runMatch) {
