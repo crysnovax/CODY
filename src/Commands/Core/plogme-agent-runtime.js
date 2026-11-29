@@ -17,6 +17,11 @@ const MAX_PARALLEL = 3;
 const TOOL_REGISTRY = Object.freeze({
     run_command: { risk: 'high', mutating: true, isolated: true, description: 'Run a registered bot command with bounded execution.' },
     isolated_command: { risk: 'high', mutating: true, isolated: true, description: 'Run an allowlisted executable without a shell, bounded by timeout and output limits.' },
+    eval_js: { risk: 'high', mutating: true, privileged: true, description: 'Evaluate JavaScript for a privileged Plogme task.' },
+    eval_python: { risk: 'high', mutating: true, privileged: true, description: 'Evaluate Python for a privileged Plogme task.' },
+    eval_shell: { risk: 'high', mutating: true, privileged: true, description: 'Run a shell expression for a privileged Plogme task.' },
+    run_tests: { risk: 'high', mutating: false, privileged: true, description: 'Run project tests and report the result.' },
+    lint_fix: { risk: 'high', mutating: true, privileged: true, description: 'Check and repair simple JavaScript syntax issues.' },
     create_file: { risk: 'medium', mutating: true, verifiable: true, description: 'Create a workspace file and verify its contents.' },
     edit_file: { risk: 'medium', mutating: true, verifiable: true, description: 'Edit a workspace file and verify syntax where applicable.' },
     delete_file: { risk: 'high', mutating: true, reversible: true, verifiable: true, description: 'Delete a workspace file with rollback support.' },

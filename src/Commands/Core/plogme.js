@@ -53,7 +53,7 @@ const axios = {
     get: (url, options = {}) => httpRequest('GET', url, undefined, options),
     post: (url, body, options = {}) => httpRequest('POST', url, body, options)
 };
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const { getVar, resolvePrefix } = require('../../Plugin/configManager');
 const missions = require('./plogme-missions');
 const agentRuntime = require('./plogme-agent-runtime');
@@ -1536,7 +1536,7 @@ const KNOWN_ACTIONS = new Set([
     'mission_create', 'mission_list', 'mission_status', 'mission_pause', 'mission_resume', 'mission_rollback',
     'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'read_file', 'rename_file',
     'send_message', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'get_user_info',
-    'plan', 'isolated_command', 'tool_catalog',
+    'plan', 'isolated_command', 'eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix', 'tool_catalog',
 ]);
 
 // Strip markdown fences / extra text and pull out the first JSON object.
@@ -1632,6 +1632,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "plan these steps / do this in stages" -> {"action":"plan","goal":"<goal>","steps":[{"action":"<known action>","...":"..."}]}\n` +
         `- "preview/dry-run this" -> use the selected action with "dryRun":true; never mutate during a dry run\n` +
         `- "run an isolated executable" -> {"action":"isolated_command","command":"node","args":["--version"]}\n` +
+        `- "run/evaluate this JavaScript/Python/Shell" -> use eval_js, eval_python, or eval_shell with the code\n` +
+        `- "run the tests" -> {"action":"run_tests"}; "lint/fix this file" -> {"action":"lint_fix","path":"<path>"}\n` +
         `- "what tools/capabilities do you have" -> {"action":"tool_catalog"}\n` +
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
         `Possible actions: run_command, create_file, edit_file, delete_file, toggle_command, ` +
@@ -1659,6 +1661,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"search_file"|"search_code","query":"<text>"} {"action":"search_web"|"search_web_v2","query":"<text>"}\n` +
         `- {"action":"fetch_url","url":"https://..."} {"action":"api_inspector","url":"https://..."} {"action":"env_check","key":"<name>"}\n` +
         `- {"action":"environment"} {"action":"create_tool","name":"<name>","content":"<full JS module>"}\n` +
+        `- {"action":"eval_js|eval_python|eval_shell","code":"<code>"} {"action":"run_tests"} {"action":"lint_fix","path":"<file>"}\n` +
         `- {"action":"mission_create","objective":"<goal>","plan":["<step>"]} {"action":"mission_list"} {"action":"mission_status","id":"<id>"}\n` +
         `- {"action":"mission_pause|mission_resume|mission_rollback","id":"<id>"}\n` +
         `- {"action":"dependency_status|suggest_dependency|install_dependency","package":"<name>"}\n` +
@@ -1873,6 +1876,62 @@ async function executeIntent(sock, m, opts, intent) {
                     ? `_*Isolated command completed (exit ${result.code ?? 0}).*_\n${result.stdout || '_No stdout._'}`
                     : `_✘ Isolated command failed:_ ${result.error || result.stderr || `exit ${result.code}`}`);
                 return { handled: true, verified: result.ok };
+            }
+
+            case 'eval_js':
+            case 'eval_python': {
+                const code = String(intent.code || intent.script || intent.text || '').trim();
+                if (!code) { await opts.reply('_✘ Provide code to evaluate_'); return { handled: true }; }
+                const executable = action === 'eval_js' ? process.execPath : 'python3';
+                try {
+                    const output = execFileSync(executable, action === 'eval_js' ? ['-e', code] : ['-c', code], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+                    await opts.reply(`_*${action === 'eval_js' ? 'JavaScript' : 'Python'} evaluation complete*_\n${output || '_No output._'}`);
+                    return { handled: true, verified: true };
+                } catch (error) {
+                    await opts.reply(`_✘ ${action === 'eval_js' ? 'JavaScript' : 'Python'} evaluation failed:_\n${error.stdout || error.stderr || error.message}`);
+                    return { handled: true, verified: false };
+                }
+            }
+
+            case 'eval_shell': {
+                const code = String(intent.code || intent.command || intent.text || '').trim();
+                if (!code) { await opts.reply('_✘ Provide a shell expression to evaluate_'); return { handled: true }; }
+                try {
+                    const output = execSync(code, { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, shell: '/bin/bash' });
+                    await opts.reply(`_*Shell evaluation complete*_\n${output || '_No output._'}`);
+                    return { handled: true, verified: true };
+                } catch (error) {
+                    await opts.reply(`_✘ Shell evaluation failed:_\n${error.stdout || error.stderr || error.message}`);
+                    return { handled: true, verified: false };
+                }
+            }
+
+            case 'run_tests': {
+                const command = String(intent.command || 'npm test').trim();
+                try {
+                    const output = execSync(command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' });
+                    await opts.reply(`_*✅ Tests passed*_\n${output}`);
+                    return { handled: true, verified: true };
+                } catch (error) {
+                    await opts.reply(`_*✘ Tests failed*_\n${error.stdout || error.stderr || error.message}`);
+                    return { handled: true, verified: false };
+                }
+            }
+
+            case 'lint_fix': {
+                const requested = String(intent.path || intent.file || '').trim();
+                const resolved = resolveReadPath(requested);
+                if (!resolved || !/\.(?:js|mjs|cjs)$/i.test(resolved.abs)) { await opts.reply('_✘ Provide a JavaScript file inside the workspace_'); return { handled: true }; }
+                try {
+                    execFileSync(process.execPath, ['--check', resolved.abs], { cwd: ROOT, encoding: 'utf8' });
+                    await opts.reply(`_*✅ Syntax check passed:*_ ${resolved.display}`);
+                    return { handled: true, verified: true };
+                } catch (error) {
+                    const source = fs.readFileSync(resolved.abs, 'utf8');
+                    const repaired = await writeFileWithAgentFix(resolved.abs, source, opts);
+                    await opts.reply(repaired.ok ? `_*✅ Syntax repaired and verified:*_ ${resolved.display}` : `_✘ Syntax repair failed:_ ${repaired.error || error.message}`);
+                    return { handled: true, verified: repaired.ok };
+                }
             }
 
             case 'run_command': {

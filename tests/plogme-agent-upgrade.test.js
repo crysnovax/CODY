@@ -49,6 +49,23 @@ test('Stage 1 Plogme actions read files, remember facts, and send polls through 
     assert.deepEqual(sent.at(-1).payload.poll.values, ['Cody', 'Plogme']);
 });
 
+test('Stage 2 evaluation and verification actions execute through the privileged dispatcher', async () => {
+    const replies = [];
+    const opts = { reply: async value => replies.push(String(value)) };
+    const js = await plogme.executeIntent({}, { chat: `plogme-stage2-${process.pid}@g.us` }, opts, { action: 'eval_js', code: 'process.stdout.write("js-stage2")' });
+    assert.equal(js.verified, true);
+    assert.match(replies.at(-1), /js-stage2/);
+    const python = await plogme.executeIntent({}, { chat: `plogme-stage2-${process.pid}@g.us` }, opts, { action: 'eval_python', code: 'print("python-stage2")' });
+    assert.equal(python.verified, true);
+    assert.match(replies.at(-1), /python-stage2/);
+    const shell = await plogme.executeIntent({}, { chat: `plogme-stage2-${process.pid}@g.us` }, opts, { action: 'eval_shell', code: 'printf shell-stage2' });
+    assert.equal(shell.verified, true);
+    assert.match(replies.at(-1), /shell-stage2/);
+    const lint = await plogme.executeIntent({}, { chat: `plogme-stage2-${process.pid}@g.us` }, opts, { action: 'lint_fix', path: 'src/Commands/Core/plogme.js' });
+    assert.equal(lint.verified, true);
+    assert.match(replies.at(-1), /Syntax check passed/);
+});
+
 test('mission store persists steps, events, snapshots, and rollback', () => {
     const target = path.join('database', 'plogme-agent-test.txt');
     const absolute = path.join(process.cwd(), target);
