@@ -14,11 +14,25 @@ const asBoolean = (value, fallback = false) => {
 const asrEnabled = () => asBoolean(process.env.CODY_VOIP_ASR_ENABLED, false);
 const responseEnabled = () => asBoolean(process.env.CODY_VOIP_VOICE_RESPONSES, false);
 
+const tinyAsrProjectRoot = () => path.resolve(__dirname, '../..');
+
+function resolveTinyAsrPath(value, fallback) {
+    const configured = String(value || fallback);
+    const candidates = path.isAbsolute(configured)
+        ? [configured]
+        : [
+            path.resolve(process.cwd(), configured),
+            path.resolve(tinyAsrProjectRoot(), configured),
+            path.resolve(__dirname, configured)
+        ];
+    return candidates.find(candidate => fs.existsSync(candidate)) || candidates[0];
+}
+
 function modelPaths() {
     return {
-        wasmPath: process.env.CODY_TINYASR_WASM,
-        modelPath: process.env.CODY_TINYASR_MODEL,
-        vadPath: process.env.CODY_TINYASR_VAD
+        wasmPath: resolveTinyAsrPath(process.env.CODY_TINYASR_WASM, 'models/tinyasr/tinyasr.wasm'),
+        modelPath: resolveTinyAsrPath(process.env.CODY_TINYASR_MODEL, 'models/tinyasr/model.tzf.gz'),
+        vadPath: resolveTinyAsrPath(process.env.CODY_TINYASR_VAD, 'models/tinyasr/vad.onnx.gz')
     };
 }
 
@@ -28,7 +42,7 @@ async function loadTinyAsrAdapter() {
             const paths = modelPaths();
             for (const [name, value] of Object.entries(paths)) {
                 if (!value) throw new Error(`${name} is not configured.`);
-                if (!fs.existsSync(path.resolve(value))) throw new Error(`${name} does not exist: ${value}`);
+                if (!fs.existsSync(value)) throw new Error(`${name} does not exist: ${value}`);
             }
             const { createTinyAsrWasmAdapter } = await import('voip-tinyasr');
             return createTinyAsrWasmAdapter({
