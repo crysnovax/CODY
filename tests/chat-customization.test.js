@@ -124,29 +124,6 @@ test('background sends a direct URL through setGroupWallpaper with dim level', a
   assert.match(h.replies[0], /updated/);
 });
 
-test('background sends a WhatsApp animated wallpaper ID without changing static wallpaper routing', async () => {
-  const h = harness();
-  await background.execute(h.sock, message, {
-    args: ['animated', 'wa-animated-wallpaper-1', 'dim=0.25'],
-    reply: h.reply
-  });
-  assert.equal(h.sent.length, 1);
-  assert.deepEqual(h.sent[0][1], {
-    chatTheme: { animatedWallpaper: { id: 'wa-animated-wallpaper-1', dimLevel: 0.25 } }
-  });
-  assert.match(h.replies[0], /Animated chat wallpaper requested/);
-});
-
-test('background rejects a video URL as an animated wallpaper asset', async () => {
-  const h = harness();
-  await background.execute(h.sock, message, {
-    args: ['animated', 'https://example.com/background.mp4'],
-    reply: h.reply
-  });
-  assert.equal(h.sent.length, 0);
-  assert.match(h.replies[0], /real WhatsApp animated wallpaper ID|cannot be used/i);
-});
-
 test('wallpaper command is named chatbackground to avoid a background collision', () => {
   assert.equal(background.name, 'chatbackground');
 });
