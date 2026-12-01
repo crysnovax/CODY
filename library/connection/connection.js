@@ -16,7 +16,6 @@ const zlib = require('zlib');
 const { installRichTableRelay } = require('../../src/Plugin/richRelay');
 const { installSendWatchdog } = require('../../src/Plugin/sendWatchdog')
 const { installCodyVoipLifecycle } = require('../voip/cody-voip');
-const { installCodyJarvisVoipLifecycle } = require('../voip/cody-jarvis-voip');
 
 const SESSION_PATH = path.resolve(process.env.SESSION_PATH || './sessions');
 
@@ -233,7 +232,6 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
     installRichTableRelay(sock);
     installSendWatchdog(sock)
     installCodyVoipLifecycle(sock);
-    installCodyJarvisVoipLifecycle(sock);
 
     return { sock, saveCreds, state };
 }
