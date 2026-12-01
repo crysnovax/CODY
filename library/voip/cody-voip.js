@@ -83,6 +83,10 @@ async function answerPendingCall() {
 }
 
 async function startForSocket(sock) {
+    if (asBoolean(process.env.CODY_JARVIS_VOIP_ENABLED, false)) {
+        console.warn('[CODY VoIP] Experimental Plogme VoIP is disabled because CODY_JARVIS_VOIP_ENABLED=true.');
+        return null;
+    }
     if (!enabled() || !sock || lifecycleSocket === sock) return null;
     if (!sock.authState?.creds?.me || !sock.ws) {
         console.warn('[CODY VoIP] Cannot attach: the supplied socket is not connected.');
