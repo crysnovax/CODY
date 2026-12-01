@@ -298,8 +298,13 @@ const handleMessage = async (sock, m, store) => {
 
         // ── PREFIX HANDLING — supports null/empty for no-prefix mode ──
         let cmdName, args, text;
+        const naturalWss = body.trim().match(/^(?:cody[\s,:-]+)?run\s+(wss(?:p|tab|full|mobile|web)?)\s+(.+)$/i);
 
-        if (prefix === '') {
+        if (naturalWss && (isOwner || isDual)) {
+            cmdName = naturalWss[1].toLowerCase();
+            args = naturalWss[2].trim().split(/\s+/);
+            text = naturalWss[2].trim();
+        } else if (prefix === '') {
             // No-prefix mode — first word is the command
             const parts = body.trim().split(/ +/);
             cmdName = parts[0]?.toLowerCase() || '';
