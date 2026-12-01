@@ -75,9 +75,11 @@ function resolveResponseHandler() {
 
 async function playPcmFile(call, filePath) {
     const executable = process.env.PLOGME_FFMPEG_PATH || 'ffmpeg';
+    const sampleRate = 16000;
+    const frameSamples = Math.floor(sampleRate * 0.02);
     const child = spawn(executable, [
         '-hide_banner', '-loglevel', 'error', '-i', filePath,
-        '-f', 'f32le', '-ac', '1', '-ar', '16000', 'pipe:1'
+        '-f', 'f32le', '-ac', '1', '-ar', String(sampleRate), 'pipe:1'
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
@@ -93,11 +95,22 @@ async function playPcmFile(call, filePath) {
         let pending = Buffer.alloc(0);
         for await (const chunk of child.stdout) {
             pending = Buffer.concat([pending, chunk]);
-            const completeBytes = pending.length - (pending.length % Float32Array.BYTES_PER_ELEMENT);
-            if (completeBytes > 0) {
-                call.writeAudio(pending.subarray(0, completeBytes));
-                pending = pending.subarray(completeBytes);
+            while (true) {
+                const completeBytes = pending.length - (pending.length % Float32Array.BYTES_PER_ELEMENT);
+                if (completeBytes <= 0) break;
+                const frameBytes = Math.min(completeBytes, frameSamples * Float32Array.BYTES_PER_ELEMENT);
+                call.writeAudio(pending.subarray(0, frameBytes));
+                pending = pending.subarray(frameBytes);
+                // JARVIS/Flexi’s adapter deliberately feeds 20 ms frames at
+                // real time. Bursting FFmpeg output into the WhatsApp engine
+                // can overflow its capture buffer and make speech disappear.
+                await new Promise(resolve => setTimeout(resolve, 20));
             }
+        }
+        const remainingBytes = pending.length - (pending.length % Float32Array.BYTES_PER_ELEMENT);
+        if (remainingBytes > 0) {
+            call.writeAudio(pending.subarray(0, remainingBytes));
+            await new Promise(resolve => setTimeout(resolve, 20));
         }
         await exitPromise;
     } finally {
