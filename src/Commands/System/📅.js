@@ -82,10 +82,11 @@ function cleanupUntracked(folder, repoFilesSet) {
     }
 }
 
-function bar(percent) {
-    const total = 10;
-    const filled = Math.round((percent / 100) * total);
-    return '▰'.repeat(filled) + '▱'.repeat(total - filled) + ` ${percent}%`;
+function progressMessage(percent, state = 'LIVE', phase = 'Please wait...') {
+    const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const filled = Math.round(value / 10);
+    const bar = '▓'.repeat(filled) + '░'.repeat(10 - filled);
+    return `*CODY AI ⚉ • ${state}*\n\n[${bar}] ${value}%\n${phase}`;
 }
 
 module.exports = {
@@ -97,12 +98,18 @@ module.exports = {
     usage: `${prefix}update`,
 
     execute: async (sock, m, { reply }) => {
-        // Send initial message
-        const msg = await sock.sendMessage(m.chat, { text: bar(0) });
+        // Start with the designed status card, then edit this same message as
+        // each real update milestone completes (no timer-driven fake progress).
+        const msg = await sock.sendMessage(m.chat, {
+            text: progressMessage(10, 'Online', '♲ Updating...')
+        });
         const key = msg.key;
 
-        const edit = async (p) => {
-            await sock.sendMessage(m.chat, { text: bar(p), edit: key });
+        const edit = async (percent, phase = 'Please wait...') => {
+            await sock.sendMessage(m.chat, {
+                text: progressMessage(percent, 'LIVE', phase),
+                edit: key
+            });
         };
 
         try {
@@ -112,7 +119,7 @@ module.exports = {
             for (const file of PROTECTED_PATHS) {
                 if (fs.existsSync(file)) safeFs.copy(file, path.join(CONFIG.backupDir, file));
             }
-            await edit(10);
+            await edit(30);
 
             // Resolve main once, then apply the immutable archive for that exact commit.
             const commit = await getBranchCommit();
@@ -121,18 +128,16 @@ module.exports = {
             safeFs.remove(CONFIG.tempDir);
             safeFs.mkdir(CONFIG.tempDir);
             fs.writeFileSync(path.join(CONFIG.tempDir, 'update.zip'), zipRes.data);
-            await edit(30);
+            await edit(60);
 
             // Extract
             const zip = new AdmZip(path.join(CONFIG.tempDir, 'update.zip'));
             zip.extractAllTo(CONFIG.tempDir, true);
-            await edit(50);
+            await edit(90);
 
             // Copy
             const extractedFolder = path.join(CONFIG.tempDir, buildArchiveRoot(commit.sha));
             safeFs.copy(extractedFolder, './');
-            await edit(75);
-
             // Cleanup
             const repoFiles = new Set();
             function scanRepo(dir, base = '') {
@@ -146,8 +151,7 @@ module.exports = {
             scanRepo(extractedFolder);
             cleanupUntracked('.', repoFiles);
             safeFs.remove(CONFIG.tempDir);
-            await edit(100);
-            await sock.sendMessage(m.chat, { text: buildAppliedCommitMessage(commit), edit: key });
+            await edit(100, `Done —\n${buildAppliedCommitMessage(commit)}`);
 
             // Restart — carry the uptime over so updates don't reset it (@crysnovax—FIX06-08-26)
             try { require('../../Plugin/uptime').markRestart(); } catch (e) {}
@@ -155,7 +159,10 @@ module.exports = {
 
         } catch (err) {
             console.error('[UPDATE ERROR]', err);
-            await sock.sendMessage(m.chat, { text: bar(0), edit: key });
+            await sock.sendMessage(m.chat, {
+                text: progressMessage(0, 'LIVE', 'Update failed — please try again.'),
+                edit: key
+            });
             for (const file of PROTECTED_PATHS) {
                 const bp = path.join(CONFIG.backupDir, file);
                 if (fs.existsSync(bp)) safeFs.copy(bp, file);
