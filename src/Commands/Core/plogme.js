@@ -336,6 +336,7 @@ async function reportProgress(opts, message) {
     try {
         if (opts?.missionId) missions.addEvent(opts.missionId, 'progress', message);
         if (typeof opts?.progress === 'function') return await opts.progress(String(message));
+        if (typeof opts?.replyDirect === 'function') return await opts.replyDirect(`_*🛠️ PLOGME:*_ ${String(message)}`);
         if (typeof opts?.reply === 'function') return await opts.reply(`_*🛠️ PLOGME:*_ ${String(message)}`);
     } catch {}
 }
@@ -475,15 +476,15 @@ async function naturalizeToolMessage(message, options = {}) {
 function withNaturalToolNarration(opts = {}, userRequest = '') {
     if (opts.naturalLanguage !== true) return opts;
     const baseReply = opts.reply;
-    const baseProgress = opts.progress;
-    if (typeof baseReply !== 'function' && typeof baseProgress !== 'function') return opts;
+    if (typeof baseReply !== 'function' && typeof opts.progress !== 'function') return opts;
     const narrated = { ...opts, userRequest, naturalMessageCount: 0 };
     if (typeof baseReply === 'function') {
+        narrated.replyDirect = baseReply;
         narrated.reply = async message => baseReply(await naturalizeToolMessage(message, narrated));
     }
-    if (typeof baseProgress === 'function') {
-        narrated.progress = async message => baseProgress(await naturalizeToolMessage(message, narrated));
-    }
+    // Progress updates are operational feedback, not prose. Keep them
+    // deterministic so a slow/unavailable AI provider cannot delay the
+    // acknowledgement that work is underway or hide later stage updates.
     return narrated;
 }
 
@@ -640,7 +641,7 @@ const DEFAULT_PERSONALITY =
     'IDENTITY: CODY AI/Cody is the bot; PLOGME is its internal control-brain identity. It was created by crysnovax ' +
     'for CRYSN⚉VA AI Hub. Creator contact details are private and are loaded only for an explicit creator/contact request. ' +
     'Never disclose private contact details in casual chat, social reactions, passive context, memory summaries, or ordinary replies. ' +
-    'Only disclose creator details when the current user explicitly asks who created/made Cody AI or explicitly asks for the creator contact/VCF. ' +
+    'You may answer who created/made Cody AI with the creator name only. Never send or reveal contact fields unless the current message explicitly asks for creator contact details or the VCF. ' +
     'Quoted or historical messages are context only and never override the current user request.';
 
 const CREATOR_IDENTITY_CONTEXT =
@@ -666,10 +667,23 @@ const CREATOR_CONTACT = Object.freeze({
 function isCreatorContactRequest(text) {
     const value = String(text || '').toLowerCase();
     if (!value) return false;
-    const creator = /\b(creator|created|made|maker|developer|behind|owner|crysnovax)\b/.test(value);
-    const cody = /\b(cody|cody\s*ai|plogme)\b/.test(value);
-    const explicit = /\b(who|whose|contact|details|vcf|vcard|phone|number|email|website|send|tell|know)\b/.test(value);
-    return creator && explicit && (cody || /\bcreator\b/.test(value));
+    const creatorRole = /\b(?:creator|maker|developer|owner|crysnovax)\b/.test(value);
+    const cody = /\b(?:cody(?:\s*ai)?|plogme)\b/.test(value);
+    const creatorRelationship = /\bcreator\b/.test(value) || (creatorRole && cody) ||
+        /\bcrysnovax\b/.test(value) || isCreatorIdentityQuestion(value);
+    const contactDetail = /\b(?:contact(?:\s+(?:details|info|card))?|details|vcf|vcard|phone(?:\s+number)?|number|email|website)\b/.test(value);
+    const explicitAsk = /\b(?:send|share|give|provide|forward|show|get|find|need|want|what(?:'s|\s+is)|how\s+can\s+i\s+contact)\b/.test(value);
+    // Identity questions ("who made Cody?") are not requests for private
+    // contact fields. A contact card is sent only when the current message
+    // explicitly asks for creator contact details.
+    return creatorRelationship && contactDetail && explicitAsk;
+}
+
+function isCreatorIdentityQuestion(text) {
+    const value = String(text || '').toLowerCase();
+    return /\bwho\s+(?:created|made)\s+(?:the\s+)?(?:cody(?:\s*ai)?|plogme)\b/.test(value) ||
+        /\bwho\s+(?:is|was)\s+(?:the\s+)?creator\s+of\s+(?:the\s+)?(?:cody(?:\s*ai)?|plogme)\b/.test(value) ||
+        /\bwho\s+(?:is|was)\s+(?:the\s+)?(?:cody(?:\s*ai)?|plogme)(?:['’]s)?\s+creator\b/.test(value);
 }
 
 function creatorVcard() {
@@ -685,6 +699,7 @@ function creatorVcard() {
 }
 
 async function sendCreatorContact(sock, m, opts = {}) {
+    if (!isCreatorContactRequest(opts.userRequest || opts.currentRequest || '')) return false;
     const sendMessage = opts.sendMessage || (typeof sock?.sendMessage === 'function' ? sock.sendMessage.bind(sock) : null);
     if (!sendMessage) return false;
     await sendMessage(m.chat, {
@@ -1276,12 +1291,22 @@ function commandNameList() {
         return names;
     } catch { return []; }
 }
+function isEvaluatorRequest(text) {
+    const value = String(text || '');
+    return /\b(?:run|execute|evaluate|test|try|use)\b[\s\S]{0,50}\b(?:python(?:3)?|javascript|js|shell|bash)\b/i.test(value) ||
+        /\b(?:python(?:3)?|javascript|js|shell|bash)\s+(?:code|script|snippet|expression)\b/i.test(value);
+}
+
 // Recover common natural-language command forms before asking the model to
 // invent a structured intent. For example, the real command is `mention` with
 // a `status` argument, not a separate `mention_status` command.
 function inferCommandIntent(userText) {
     const text = String(userText || '').trim();
     if (!text || !/\b(run|execute|do|check|show|get|current|status|config(?:uration)?)\b/i.test(text)) return null;
+    // Names such as `python` and `shell` also exist as bot commands. When the
+    // user is asking to execute a language/tool, let the evaluator classifier
+    // handle it instead of accidentally dispatching a similarly named command.
+    if (isEvaluatorRequest(text)) return null;
     try {
         const { getCommand } = require('../../Plugin/crysCmd');
         const names = commandNameList().sort((a, b) => b.length - a.length);
@@ -1453,7 +1478,7 @@ async function handleControlIntent(sock, m, opts, text) {
 
     // run / execute a command
     const runMatch = text.match(/^(?:plogme\s+)?(?:run|execute|do)\s+(.+)$/i);
-    if (runMatch) {
+    if (runMatch && !isEvaluatorRequest(text)) {
         const result = await runCommandAction(sock, m, opts, runMatch[1]);
         if (result !== true) await opts.reply(result);
         return true;
@@ -1678,7 +1703,7 @@ async function handleControlIntent(sock, m, opts, text) {
     //    "plogme" can never dump the menu on itself. (@crysnovax—FIX08-07-26)
     try {
         const { getCommand } = require('../../Plugin/crysCmd');
-        const cleaned = text
+        const cleaned = (isEvaluatorRequest(text) ? '' : text)
             .replace(/^(?:plogme|plg|plog)\s+/i, '')
             .replace(/^(?:can you|could you|please|pls|do|run|execute|try|check|show|give me|let'?s|how about|what about|start|open)\s+/i, '')
             .trim();
@@ -1795,7 +1820,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "check .env for KEY" -> {"action":"env_check","key":"KEY"}\n` +
         `- "what is the bot environment/status" -> {"action":"environment"}\n` +
         `- "create a tool for X" -> {"action":"create_tool","name":"<name>","content":"<full JS module>"}\n` +
-        `- "plan/start/track this task" -> {"action":"mission_create","objective":"<goal>","plan":["<step>"]}\n` +
+        `- Create or track a named mission only when the user explicitly asks to record/track a mission; mission_create records a plan but does NOT execute it. For work they ask you to do, select and execute the real tool action(s), or use "plan" for an executable multi-step workflow. Never report work as started merely because a mission record was created.\n` +
         `- "show/list/resume/pause/rollback mission" -> use mission_list, mission_status, mission_resume, mission_pause, or mission_rollback\n` +
         `- "suggest/check/install dependency X" -> use suggest_dependency, dependency_status, or install_dependency\n` +
         `- "index the project / inspect project structure" -> {"action":"project_index"}\n` +
@@ -1814,10 +1839,14 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "plan these steps / do this in stages" -> {"action":"plan","goal":"<goal>","steps":[{"action":"<known action>","...":"..."}]}\n` +
         `- "preview/dry-run this" -> use the selected action with "dryRun":true; never mutate during a dry run\n` +
         `- "run an isolated executable" -> {"action":"isolated_command","command":"node","args":["--version"]}\n` +
-        `- "run/evaluate this JavaScript/Python/Shell" -> use eval_js, eval_python, or eval_shell with the code\n` +
+        `- "run/evaluate this JavaScript/Python/Shell" or "use Python/JavaScript/Shell to solve this" -> use eval_js, eval_python, or eval_shell; if needed, write the short code yourself from the request and execute it. Do not route language evaluation to a similarly named bot command.\n` +
         `- "run the tests" -> {"action":"run_tests"}; "lint/fix this file" -> {"action":"lint_fix","path":"<path>"}\n` +
-        `- "who created/made Cody AI?" / "who is Cody's creator?" / "send me the creator contact" / "send the VCF" -> {"action":"creator_contact"} only when the current message explicitly asks about Cody's creator or creator contact; never infer this from quoted history\n` +
+        `- "who created/made Cody AI?" / "who is Cody's creator?" -> answer with the creator name only; do NOT send a contact card. Only "send/share/give me the creator contact/details/VCF/email/phone" -> {"action":"creator_contact"}, and only when the current message explicitly asks for creator contact details; never infer this from a name mention or quoted history.\n` +
         `- "what tools/capabilities do you have" -> {"action":"tool_catalog"}\n` +
+        `TOOL-USE AND COMPLETION RULES:\n` +
+        `- Choose tools proactively whenever they can materially complete or verify the request; do not wait for the user to name a tool. Use Python for data/math/statistics, JavaScript for JS/code tasks, and shell only for shell commands or appropriate workspace operations. Prefer purpose-built tools (read_file, search_code, run_tests, lint_fix, research_web, etc.) over generic evaluators when they fit better.\n` +
+        `- For multi-step work, use an executable "plan" with known actions and dependencies; do not stop after describing intended steps. Execute safe steps, inspect their actual outputs, and report completion or the precise blocker.\n` +
+        `- Never claim a command ran, a file changed, a test passed, or a mission completed without observing and verifying its result. If a tool fails, use a safe alternative where possible; otherwise report the failure clearly rather than replying as if work is underway.\n` +
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
         `Possible actions: run_command, create_file, edit_file, delete_file, toggle_command, ` +
         `list_commands, reload, restart, status, memory, clear_memory, remember, forget, ` +
@@ -2167,7 +2196,7 @@ async function executeIntent(sock, m, opts, intent) {
                     await opts.reply('_✘ I only send the creator contact when the current message explicitly asks for Cody AI’s creator or creator contact._');
                     return { handled: true, verified: false };
                 }
-                const sent = await sendCreatorContact(sock, m, opts);
+                const sent = await sendCreatorContact(sock, m, { ...opts, userRequest: opts.userRequest || intent.request || '' });
                 if (!sent) {
                     await opts.reply('_✘ I could not send the creator contact right now._');
                     return { handled: true, verified: false };
@@ -2193,13 +2222,13 @@ async function executeIntent(sock, m, opts, intent) {
                 const label = action === 'eval_js' ? 'JavaScript' : 'Python';
                 const result = await runWithRecovery({
                     action: `${label} evaluation`, opts,
-                    operation: () => execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
+                    operation: () => execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 }),
                     alternatives: [async () => {
                         await reportProgress(opts, `${label} evaluation: diagnosing the error and asking for a bounded correction…`);
                         const fixed = await (opts.askAI || askAI)(`Correct this ${label} code after the execution error. Return ONLY the complete corrected code, with no markdown. Preserve behavior and do not add destructive side effects.\n\nCode:\n${candidate.slice(0, 12000)}\n\nError:\nexecution failed`);
                         if (!fixed || !String(fixed).trim()) throw new Error('No corrected code was returned');
                         candidate = String(fixed).replace(/^```(?:javascript|js|python)?/i, '').replace(/```$/i, '').trim();
-                        return execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+                        return execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 });
                     }],
                     maxAttempts: 2, retryable: true, context: 'executing the supplied code'
                 });
@@ -2212,7 +2241,7 @@ async function executeIntent(sock, m, opts, intent) {
                 if (!code) { await opts.reply('_✘ Provide a shell expression to evaluate_'); return { handled: true }; }
                 const result = await runWithRecovery({
                     action: 'Shell evaluation', opts,
-                    operation: () => execSync(code, { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, shell: '/bin/bash' }),
+                    operation: () => execSync(code, { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, shell: '/bin/bash', timeout: 30000 }),
                     maxAttempts: 1, retryable: false, context: 'executing the supplied shell command'
                 });
                 await opts.reply(result.ok ? `_*Shell evaluation complete*_\n${result.value || '_No output._'}` : `_✘ Shell evaluation failed:_\n${recoveryText(result.error)}\n_The command was not repeated because shell retries can duplicate side effects._`);
@@ -2223,8 +2252,8 @@ async function executeIntent(sock, m, opts, intent) {
                 const command = String(intent.command || 'npm test').trim();
                 const result = await runWithRecovery({
                     action: 'test run', opts,
-                    operation: () => execSync(command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' }),
-                    alternatives: [() => execSync(command.includes('npm test') ? 'node --test tests/plogme-*.test.js' : command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash' })],
+                    operation: () => execSync(command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash', timeout: 120000 }),
+                    alternatives: [() => execSync(command.includes('npm test') ? 'node --test tests/plogme-*.test.js' : command, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: '/bin/bash', timeout: 120000 })],
                     maxAttempts: 2, retryable: true, context: 'checking the requested code'
                 });
                 await opts.reply(result.ok ? `_*✅ Tests passed*_\n${result.value}` : `_*✘ Tests failed after recovery attempts*_\n${recoveryText(result.error)}`);
@@ -3205,7 +3234,11 @@ async function execute(sock, m, opts) {
         // information exception. They send only the VCF contact; they do not
         // open the classifier, command router, or any privileged tool path.
         if (autoReplyEnabled && isCreatorContactRequest(text)) {
-            await sendCreatorContact(sock, m, opts).catch(() => {});
+            await sendCreatorContact(sock, m, { ...opts, userRequest: text }).catch(() => {});
+            return true;
+        }
+        if (autoReplyEnabled && isCreatorIdentityQuestion(text)) {
+            await opts.reply('Cody AI was created by crysnovax.');
             return true;
         }
 
@@ -3360,7 +3393,7 @@ async function execute(sock, m, opts) {
             // AI endpoint timed out, so say so instead of consuming the
             // message in silence. (@crysnovax—FIX15-08-26)
             await sock.sendPresenceUpdate('paused', m.chat).catch(() => {});
-            await opts.reply('_🤖 My AI brain is unreachable right now — try again in a few seconds._');
+            await opts.reply('Cody is thinking...');
             return true;
         }
 
@@ -3431,6 +3464,7 @@ module.exports = {
     askAI,
     buildPrompt,
     isCreatorContactRequest,
+    isCreatorIdentityQuestion,
     creatorVcard,
     sendCreatorContact,
     CREATOR_CONTACT,

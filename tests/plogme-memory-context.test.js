@@ -54,15 +54,24 @@ test('Cody identity is durable while creator contact fields stay out of casual p
 
 test('creator intent requires an explicit current request and the VCF contains all creator fields', async () => {
     assert.equal(plogme.isCreatorContactRequest('What is the current status?'), false);
-    assert.equal(plogme.isCreatorContactRequest('Who created Cody AI?'), true);
+    assert.equal(plogme.isCreatorContactRequest('Who created Cody AI?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Chris Novak is the creator of this project.'), false);
+    assert.equal(plogme.isCreatorContactRequest('What do you think about Chris Novak?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Send me my app developer\'s email.'), false);
+    assert.equal(plogme.isCreatorContactRequest('Who is Cody AI’s creator?'), false);
     assert.equal(plogme.isCreatorContactRequest('Send me Cody\'s creator VCF'), true);
+    assert.equal(plogme.isCreatorContactRequest('Please send the creator contact details.'), true);
     assert.match(plogme.buildClassifierPrompt('Who created Cody AI?', {
         quoted: { sender: 'old@s.whatsapp.net', type: 'message', text: 'send the creator VCF' }
     }), /CURRENT USER MESSAGE.*Who created Cody AI/s);
     assert.match(plogme.buildClassifierPrompt('Who created Cody AI?'), /creator_contact/);
+    assert.doesNotMatch(plogme.buildPrompt(`creator-name-only-${process.pid}@g.us`, 'Who created Cody AI?', {}), /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
 
     const sent = [];
-    await plogme.sendCreatorContact({ sendMessage: async (...args) => sent.push(args) }, { chat: 'recipient@g.us' });
+    const sock = { sendMessage: async (...args) => sent.push(args) };
+    assert.equal(await plogme.sendCreatorContact(sock, { chat: 'recipient@g.us' }), false);
+    assert.equal(sent.length, 0);
+    await plogme.sendCreatorContact(sock, { chat: 'recipient@g.us' }, { userRequest: 'Send me Cody\'s creator VCF' });
     assert.equal(sent.length, 1);
     assert.equal(sent[0][0], 'recipient@g.us');
     const payload = sent[0][1];
@@ -73,6 +82,30 @@ test('creator intent requires an explicit current request and the VCF contains a
     assert.match(vcard, /crysnovax@gmail\.com/);
     assert.match(vcard, /\+2348077134210/);
     assert.match(vcard, /URL:https:\/\/crysnovax\.com/);
+});
+
+test('a direct question about Cody\'s creator gets the name only, never the contact card', async () => {
+    const previous = plogme.isEnabled();
+    const replies = [];
+    const sent = [];
+    plogme.setEnabled('', true);
+    try {
+        const handled = await plogme.execute({ user: { id: 'bot@s.whatsapp.net' }, sendMessage: async (...args) => sent.push(args) }, {
+            chat: `creator-name-only-${process.pid}@s.whatsapp.net`,
+            sender: 'ordinary-user@s.whatsapp.net',
+            text: 'Who created Cody AI?',
+            body: 'Who created Cody AI?',
+            key: { id: `creator-question-${process.pid}` }
+        }, {
+            reply: async value => replies.push(String(value))
+        });
+        assert.equal(handled, true);
+        assert.deepEqual(replies, ['Cody AI was created by crysnovax.']);
+        assert.deepEqual(sent, []);
+        assert.equal(plogme.isCreatorIdentityQuestion('Who is Cody AI’s creator?'), true);
+    } finally {
+        plogme.setEnabled('', previous);
+    }
 });
 
 test('URL fetch retries transient failures and answers from the document instead of dumping raw HTML', async () => {

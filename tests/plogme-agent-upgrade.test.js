@@ -69,6 +69,8 @@ test('Stage 2 evaluation and verification actions execute through the privileged
 test('the classifier advertises Stage 2 evaluation actions for autonomous tool selection', () => {
     const prompt = plogme.buildClassifierPrompt('Cody, run the tests and fix any syntax issue');
     for (const action of ['eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix']) assert.match(prompt, new RegExp(action));
+    assert.match(prompt, /Choose tools proactively/i);
+    assert.match(prompt, /mission_create records a plan but does NOT execute it/i);
 });
 
 test('mission store persists steps, events, snapshots, and rollback', () => {
@@ -184,6 +186,15 @@ test('polite mention-status requests bypass the AI classifier and never resolve 
     assert.deepEqual(replies, ['MENTION STATUS: ON']);
 });
 
+test('Python and shell evaluation requests are not misrouted as registered bot commands', async () => {
+    const replies = [];
+    const opts = { reply: async value => replies.push(String(value)) };
+    assert.equal(plogme.inferCommandIntent('Cody, run Python to calculate 2 + 2'), null);
+    assert.equal(plogme.inferCommandIntent('Plogme, execute this JavaScript: console.log(2 + 2)'), null);
+    assert.equal(await plogme.handleControlIntent({}, { chat: '12345@s.whatsapp.net' }, opts, 'run Python to calculate 2 + 2'), false);
+    assert.deepEqual(replies, []);
+});
+
 test('PLOGME narration keeps deterministic fallback text when disabled', async () => {
     const replies = [];
     const opts = plogme.withNaturalToolNarration({
@@ -193,6 +204,16 @@ test('PLOGME narration keeps deterministic fallback text when disabled', async (
     assert.equal(opts.naturalLanguage, false);
     await opts.reply('File sent: `database/example.txt`');
     assert.deepEqual(replies, ['File sent: `database/example.txt`']);
+});
+
+test('PLOGME operational progress stays deterministic and bypasses AI narration', async () => {
+    const replies = [];
+    const options = plogme.withNaturalToolNarration({
+        naturalLanguage: true,
+        reply: async value => replies.push(String(value))
+    }, 'start a long task');
+    await plogme.reportProgress(options, 'starting task…');
+    assert.deepEqual(replies, ['_*🛠️ PLOGME:*_ starting task…']);
 });
 
 test('PLOGME runtime exposes risk metadata and bounded isolated execution without confirmation gates', () => {
