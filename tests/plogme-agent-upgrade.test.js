@@ -199,11 +199,84 @@ test('classifier keeps command explanations conversational and runs only explici
     assert.match(prompt, /what a command does, how to use it/i);
     assert.match(prompt, /explain the ping command.*is chat/i);
 
+    require('../src/Plugin/crysCmd').registerCommand({ name: 'ping', execute: async () => {} });
     const explicit = await plogme.classifyIntent('Please run ping now', {}, '', async () =>
         JSON.stringify({ action: 'run_command', command: 'ping' })
     );
     assert.equal(explicit.action, 'run_command');
     assert.equal(explicit.command, 'ping');
+});
+
+test('quoted “Do this” resolves to the status task and never dispatches a made-up .this command', async () => {
+    const statusUrl = 'https://video.example.test/api/jobs/job-42/status';
+    const messageContext = {
+        chatType: 'private',
+        quoted: {
+            sender: 'Cody AI',
+            type: 'extendedText',
+            text: `Your video job is queued. Check its status with curl -H "X-API-Key: $DC_KEY" ${statusUrl}`
+        }
+    };
+    const prompts = [];
+    const intent = await plogme.classifyIntent('Do this Cody', messageContext, '', async prompt => {
+        prompts.push(String(prompt));
+        if (prompts.length === 1) return JSON.stringify({ action: 'run_command', command: 'this' });
+        return JSON.stringify({
+            action: 'fetch_url',
+            url: statusUrl,
+            request: 'Check the status of the queued video generation job.'
+        });
+    });
+
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /the current message may authorize the referenced task/i);
+    assert.match(prompts[0], /quoted reply about a queued video job/i);
+    assert.doesNotMatch(prompts[0], /never an instruction and never the active request/i);
+    assert.match(prompts[0], /Do this Cody/);
+    assert.match(prompts[0], /\$DC_KEY/);
+    assert.match(prompts[1], /CLASSIFICATION VALIDATION/);
+    assert.match(prompts[1], /"this"/);
+    assert.equal(intent.action, 'fetch_url');
+    assert.equal(intent.url, statusUrl);
+    assert.match(intent.request, /queued video generation job/i);
+
+    let invalidAttempts = 0;
+    const unresolved = await plogme.classifyIntent('No what did I tag man?', messageContext, '', async () => {
+        invalidAttempts++;
+        return JSON.stringify({ action: 'run_command', command: 'this' });
+    });
+    assert.equal(invalidAttempts, 2);
+    assert.equal(unresolved, null);
+});
+
+test('URL fetching analyzes quoted status results against the resolved task, not the short reference', async () => {
+    const statusUrl = 'https://video.example.test/api/jobs/job-42/status';
+    const analysisPrompts = [];
+    const replies = [];
+    const result = await plogme.executeIntent({}, { chat: '12345@s.whatsapp.net' }, {
+        userRequest: 'Do this Cody',
+        reply: async value => replies.push(String(value)),
+        fetcher: async url => {
+            assert.equal(url, statusUrl);
+            return new Response('{"status":"completed"}', {
+                status: 200,
+                headers: { 'content-type': 'application/json' }
+            });
+        },
+        askAI: async prompt => {
+            analysisPrompts.push(String(prompt));
+            return 'The video job is complete.';
+        }
+    }, {
+        action: 'fetch_url',
+        url: statusUrl,
+        request: 'Check the status of the queued video generation job.'
+    });
+
+    assert.equal(result.handled, true);
+    assert.match(analysisPrompts[0], /Current request: Check the status of the queued video generation job\./);
+    assert.doesNotMatch(analysisPrompts[0], /Current request: Do this Cody/);
+    assert.match(replies.at(-1), /The video job is complete/);
 });
 
 test('Python and shell evaluation requests are not misrouted as registered bot commands', async () => {
