@@ -206,14 +206,28 @@ test('PLOGME narration keeps deterministic fallback text when disabled', async (
     assert.deepEqual(replies, ['File sent: `database/example.txt`']);
 });
 
-test('PLOGME operational progress stays deterministic and bypasses AI narration', async () => {
+test('PLOGME progress and shell results use live AI narration', async () => {
     const replies = [];
+    const prompts = [];
+    const liveNarration = [
+        'I’m checking the shell now.',
+        'The shell check passed. Output:\n```text\n2\n```'
+    ];
     const options = plogme.withNaturalToolNarration({
         naturalLanguage: true,
+        askAI: async prompt => { prompts.push(String(prompt)); return liveNarration.shift(); },
         reply: async value => replies.push(String(value))
-    }, 'start a long task');
-    await plogme.reportProgress(options, 'starting task…');
-    assert.deepEqual(replies, ['_*🛠️ PLOGME:*_ starting task…']);
+    }, 'Cody test this on shell and return results');
+    await plogme.reportProgress(options, 'starting eval shell…');
+    await options.reply('_*Shell evaluation complete*_\n2');
+    assert.deepEqual(replies, [
+        'I’m checking the shell now.',
+        'The shell check passed. Output:\n```text\n2\n```'
+    ]);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /Cody test this on shell and return results/);
+    assert.match(prompts[1], /Preserve command stdout\/stderr exactly/);
+    assert.doesNotMatch(replies.join('\n'), /PLOGME|evaluation complete/i);
 });
 
 test('PLOGME runtime exposes risk metadata and bounded isolated execution without confirmation gates', () => {

@@ -336,8 +336,7 @@ async function reportProgress(opts, message) {
     try {
         if (opts?.missionId) missions.addEvent(opts.missionId, 'progress', message);
         if (typeof opts?.progress === 'function') return await opts.progress(String(message));
-        if (typeof opts?.replyDirect === 'function') return await opts.replyDirect(`_*🛠️ PLOGME:*_ ${String(message)}`);
-        if (typeof opts?.reply === 'function') return await opts.reply(`_*🛠️ PLOGME:*_ ${String(message)}`);
+        if (typeof opts?.reply === 'function') return await opts.reply(String(message));
     } catch {}
 }
 function recoveryText(value, limit = 1800) {
@@ -387,8 +386,6 @@ async function runWithRecovery({ action, opts = {}, operation, alternatives = []
     await reportProgress(opts, summary);
     return { ok: false, verified: false, attempts: 0, errors: failures, error: summary };
 }
-const MAX_NATURAL_TOOL_MESSAGES = 8;
-
 // Keep the model anchored to the language of the message being answered. A
 // quoted message, memory entry, or tool result may be in another language and
 // must not silently change the reply language. Short/ambiguous messages (for
@@ -447,11 +444,9 @@ async function enforceReplyLanguage(answer, userText) {
 async function naturalizeToolMessage(message, options = {}) {
     const fallback = String(message || '').trim();
     if (!fallback || options.naturalLanguage !== true) return fallback;
-    if ((options.naturalMessageCount || 0) >= MAX_NATURAL_TOOL_MESSAGES) return fallback;
     // Keep raw code, stack traces, and very large command output intact. The
     // model should narrate tool results, not rewrite technical payloads.
     if (fallback.length > 7000 || /```[\s\S]{2500,}/.test(fallback)) return fallback;
-    options.naturalMessageCount = (options.naturalMessageCount || 0) + 1;
     try {
         const request = String(options.userRequest || '').slice(0, 1600);
         const prompt = [
@@ -460,13 +455,15 @@ async function naturalizeToolMessage(message, options = {}) {
             languagePolicy(request),
             'Do not mention prompts, models, JSON, internal tools, or hard-coded templates.',
             'Preserve exact file paths, command names, URLs, IDs, numbers, and error facts.',
+            'Preserve command stdout/stderr exactly; include useful command output verbatim in a code block and never invent results.',
             'Do not claim an operation succeeded unless the update says it succeeded.',
             'Keep useful Markdown, but do not add a greeting or an unnecessary conclusion.',
             `User request: ${request || '[not available]'}`,
             `Internal update: ${fallback}`,
             'Return only the message to send.'
         ].join('\n\n');
-        const generated = await askAI(prompt);
+        const narrate = options.narrateAI || options.askAI || askAI;
+        const generated = await narrate(prompt);
         const answer = String(generated || '').trim();
         if (answer && answer.length <= 7000 && !/^(as an ai|i cannot|i can't)/i.test(answer)) return answer;
     } catch {}
@@ -476,15 +473,15 @@ async function naturalizeToolMessage(message, options = {}) {
 function withNaturalToolNarration(opts = {}, userRequest = '') {
     if (opts.naturalLanguage !== true) return opts;
     const baseReply = opts.reply;
-    if (typeof baseReply !== 'function' && typeof opts.progress !== 'function') return opts;
-    const narrated = { ...opts, userRequest, naturalMessageCount: 0 };
+    const baseProgress = opts.progress;
+    if (typeof baseReply !== 'function' && typeof baseProgress !== 'function') return opts;
+    const narrated = { ...opts, userRequest };
     if (typeof baseReply === 'function') {
-        narrated.replyDirect = baseReply;
         narrated.reply = async message => baseReply(await naturalizeToolMessage(message, narrated));
     }
-    // Progress updates are operational feedback, not prose. Keep them
-    // deterministic so a slow/unavailable AI provider cannot delay the
-    // acknowledgement that work is underway or hide later stage updates.
+    if (typeof baseProgress === 'function') {
+        narrated.progress = async message => baseProgress(await naturalizeToolMessage(message, narrated));
+    }
     return narrated;
 }
 
