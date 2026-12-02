@@ -12,7 +12,7 @@ module.exports = {
     category: 'AI',
     usage: '.plogme on | off | mode all|tag|contribute | train <text> | personality <text> | dev on|off | status | memory | clear | remember <fact> | forget <n> | add command <name>: <code> | delete command <name> | help',
 
-    execute: async (sock, m, { args, reply, prefix }) => {
+    execute: async (sock, m, { args, reply, prefix, isOwner, isSudo, isDual }) => {
         const sub = (args[0] || '').toLowerCase();
         const rest = args.slice(1).join(' ').trim();
 
@@ -203,16 +203,35 @@ module.exports = {
             case 'help':
                 return reply(helpText);
             default: {
-                // Control intents the hook understands but that aren't first-class
-                // subcommands here ("plogme run ping", "plogme toggle balance off",
-                // "plogme fix <code>", ...) are forwarded to the core handler so the
-                // ROUTER owns them and the hook never double-runs them.
+                // Exact controls are handled directly; other authorized natural-
+                // language requests go through the same AI classifier as the hook.
                 // (@crysnovax—FIX12-08-26)
                 const restText = args.join(' ').trim();
                 if (restText && await plogme.handleControlIntent(sock, m, {
                     reply,
                     sendMessage: async (jid, content, opts) => sock.sendMessage(jid, content, opts)
                 }, 'plogme ' + restText)) return;
+                if (restText && (isOwner || isSudo || isDual)) {
+                    try {
+                        const intent = await plogme.classifyIntent(
+                            restText,
+                            plogme.buildMessageContext(m),
+                            m.chat
+                        );
+                        if (intent) {
+                            const result = await plogme.executeIntent(sock, m, {
+                                reply,
+                                sendMessage: async (jid, content, opts) => sock.sendMessage(jid, content, opts),
+                                userRequest: restText,
+                                sender: m.sender || '',
+                                authorized: true
+                            }, intent);
+                            if (result?.handled) return;
+                        }
+                    } catch (error) {
+                        console.error('[PLOGME COMMAND CLASSIFIER]', error?.message || error);
+                    }
+                }
                 // Never dump the menu for a bare name-call / unknown sub — a
                 // short nudge keeps "plogme do this" from being answered with
                 // a wall of text. (@crysnovax—FIX12-08-26)

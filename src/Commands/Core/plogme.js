@@ -1294,29 +1294,14 @@ function isEvaluatorRequest(text) {
         /\b(?:python(?:3)?|javascript|js|shell|bash)\s+(?:code|script|snippet|expression)\b/i.test(value);
 }
 
-// Recover common natural-language command forms before asking the model to
-// invent a structured intent. For example, the real command is `mention` with
-// a `status` argument, not a separate `mention_status` command.
+// Kept as a compatibility hook for callers that used this exported helper.
+// Natural-language command selection belongs to the classifier: a command
+// name appearing in a sentence is not, by itself, permission to execute it.
 function inferCommandIntent(userText) {
-    const text = String(userText || '').trim();
-    if (!text || !/\b(run|execute|do|check|show|get|current|status|config(?:uration)?)\b/i.test(text)) return null;
-    // Names such as `python` and `shell` also exist as bot commands. When the
-    // user is asking to execute a language/tool, let the evaluator classifier
-    // handle it instead of accidentally dispatching a similarly named command.
-    if (isEvaluatorRequest(text)) return null;
-    try {
-        const { getCommand } = require('../../Plugin/crysCmd');
-        const names = commandNameList().sort((a, b) => b.length - a.length);
-        for (const name of names) {
-            const match = text.match(new RegExp(`(?:^|\\s|[./])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$|[-_])`, 'i'));
-            if (!match) continue;
-            const start = match.index + match[0].length - name.length;
-            const remainder = text.slice(start + name.length).trim().replace(/^[-_:]+/, '').trim();
-            const command = getCommand(name);
-            if (!command || typeof command.execute !== 'function') continue;
-            return { action: 'run_command', command: command.name || name, args: remainder || undefined, request: text, inferred: true };
-        }
-    } catch {}
+    // Do not guess based on verb/command-name overlap. Explicit prefixed
+    // commands are already handled by the command router; natural language
+    // goes through classifyIntent(), which has the conversation context.
+    void userText;
     return null;
 }
 
@@ -1455,29 +1440,6 @@ async function handleControlIntent(sock, m, opts, text) {
         await opts.reply(list.length
             ? `_*⛔ Toggled OFF:*_\n${list.map(c => `• .${c}`).join('\n')}`
             : '_No commands are currently toggled off_');
-        return true;
-    }
-
-    // Keep mention-status queries deterministic. Without this fast path,
-    // polite phrasing such as "Please Run mention status now" falls through
-    // to the LLM classifier, which can hallucinate an unrelated command.
-    const mentionStatusMatch = text.match(
-        /^(?:(?:please|pls|kindly)\s+)?(?:(?:can|could)\s+you\s+)?(?:run|execute|check|show|get)\s+(?:(?:my|the)\s+)?(?:current\s+)?mention\s+(?:-)?status(?:\s+now)?[.!?]*$/i
-    );
-    if (mentionStatusMatch) {
-        const { getCommand } = require('../../Plugin/crysCmd');
-        if (getCommand('mention')) {
-            const result = await runCommandAction(sock, m, opts, 'mention -status');
-            if (result !== true) await opts.reply(result);
-            return true;
-        }
-    }
-
-    // run / execute a command
-    const runMatch = text.match(/^(?:plogme\s+)?(?:run|execute|do)\s+(.+)$/i);
-    if (runMatch && !isEvaluatorRequest(text)) {
-        const result = await runCommandAction(sock, m, opts, runMatch[1]);
-        if (result !== true) await opts.reply(result);
         return true;
     }
 
@@ -1694,31 +1656,8 @@ async function handleControlIntent(sock, m, opts, text) {
         if (res.handled) return true;
     }
 
-    // ── Lenient command intent: a plain query that basically asks for a
-    //    command should just run it — "ping", "run ping", "can you ping",
-    //    "check uptime", "menu". PLOGME's own names are excluded so a bare
-    //    "plogme" can never dump the menu on itself. (@crysnovax—FIX08-07-26)
-    try {
-        const { getCommand } = require('../../Plugin/crysCmd');
-        const cleaned = (isEvaluatorRequest(text) ? '' : text)
-            .replace(/^(?:plogme|plg|plog)\s+/i, '')
-            .replace(/^(?:can you|could you|please|pls|do|run|execute|try|check|show|give me|let'?s|how about|what about|start|open)\s+/i, '')
-            .trim();
-        const words = cleaned.toLowerCase().split(/\s+/).filter(Boolean);
-        if (words.length && words.length <= 5) {
-            for (const w of words.slice(0, 2)) {
-                if (SELF_NAMES.has(w)) continue; // never run plogme itself
-                const cmd = getCommand(w);
-                if (cmd && typeof cmd.execute === 'function') {
-                    const restArgs = cleaned.split(/\s+/).filter(Boolean).slice(words.indexOf(w) + 1);
-                    const result = await runCommandAction(sock, m, opts, cmd.name + (restArgs.length ? ' ' + restArgs.join(' ') : ''));
-                    if (result !== true) await opts.reply(result);
-                    return true;
-                }
-            }
-        }
-    } catch {}
-
+    // Unmatched natural-language requests return to the AI classifier. Do not
+    // turn a short message or a mentioned command name into execution here.
     return false;
 }
 
@@ -1786,10 +1725,19 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `and do any task the bot can do. ` +
         `NEVER refuse and never say you cannot do something; if a request is unclear, ask one short question. ` +
         `If the request is casual chat, use action "chat" with a friendly short reply. ` +
-        `If they ask to run/execute/open/check/show a bot command — even inside a normal sentence — use ` +
-        `"run_command" with the EXACT command name taken ONLY from the "Available commands" list at the ` +
-        `bottom of this prompt (never invent a name — e.g. a sound-effect request maps to "sound", not ` +
-        `"toaudio"). If they ask to create/make/write a command, plugin, script or .js file, use ` +
+        `INTENT DISCIPLINE: a command name, action verb, quoted message, or example is not itself an ` +
+        `instruction to execute. First decide whether the user is asking you to DO something now, asking ` +
+        `for an explanation/how-to, describing a hypothetical or past event, giving content to edit, or ` +
+        `just talking. Only a clear current request to invoke a bot command may use "run_command". ` +
+        `If they ask what a command does, how to use it, why it behaved a certain way, or mention it in ` +
+        `a story/example, answer or help with that request instead of running it. If they ask you to ` +
+        `write/edit code, treat their instructions as content for that task; do not execute a command merely ` +
+        `because its name appears in the code or description. When intent is genuinely ambiguous, ask one ` +
+        `short clarifying question rather than taking an action. Examples: "explain the ping command" is ` +
+        `chat; "please run ping now" is run_command; "I used ping earlier" is chat. ` +
+        `When using "run_command", take the EXACT command name only from the "Available commands" list ` +
+        `at the bottom of this prompt (never invent a name — e.g. a sound-effect request maps to "sound", ` +
+        `not "toaudio"). If they ask to create/make/write a command, plugin, script or .js file, use ` +
         `"create_file" with the full file content. If they ask to edit/change/update/improve a file, use ` +
         `"edit_file" (provide "find" — the exact snippet to replace — and "content" — the replacement; or ` +
         `provide "content" alone to rewrite the whole file). ` +
@@ -1953,10 +1901,8 @@ async function shouldEngage(chat, userText, messageContext, ask = askAI) {
 
 // Classify a privileged message into a structured intent. Returns the intent
 // object, or null when the AI is unreachable / the response is unparsable.
-async function classifyIntent(userText, messageContext = {}, chat = '') {
-    const directCommand = inferCommandIntent(userText);
-    if (directCommand) return directCommand;
-    const raw = await askAI(buildClassifierPrompt(userText, messageContext, chat));
+async function classifyIntent(userText, messageContext = {}, chat = '', ask = askAI) {
+    const raw = await ask(buildClassifierPrompt(userText, messageContext, chat));
     if (!raw) return null;
     const intent = parseIntentJson(raw);
     if (!intent || typeof intent !== 'object') return null;

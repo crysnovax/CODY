@@ -154,25 +154,27 @@ test('website questions are not allowed to fall back to casual chat classificati
     assert.match(prompt, /inspect the live source/i);
 });
 
-test('natural-language mention status resolves to the real mention command', async () => {
+test('classifier chooses a real command only after interpreting the full request', async () => {
     const replies = [];
     const { registerCommand } = require('../src/Plugin/crysCmd');
     registerCommand({
         name: 'mention', alias: ['tagme'],
         execute: async (sock, m, { args, reply }) => reply(args[0] === '-status' ? 'MENTION STATUS: ON' : 'wrong subcommand')
     });
+    const intent = await plogme.classifyIntent('Cody, what is the current mention status?', {}, '', async prompt => {
+        assert.match(prompt, /INTENT DISCIPLINE/);
+        return JSON.stringify({ action: 'run_command', command: 'mention', args: '-status' });
+    });
+    assert.equal(intent.action, 'run_command');
+    assert.equal(intent.command, 'mention');
     const result = await plogme.runCommandAction({}, { chat: '12345@s.whatsapp.net' }, {
         reply: async value => replies.push(String(value))
-    }, 'mention_status');
+    }, `${intent.command} ${intent.args}`);
     assert.equal(result, true);
     assert.match(replies.at(-1), /MENTION STATUS/);
-    const inferred = plogme.inferCommandIntent('Cody, what is the current mention status?');
-    assert.equal(inferred.action, 'run_command');
-    assert.equal(inferred.command, 'mention');
-    assert.match(inferred.args, /status/i);
 });
 
-test('polite mention-status requests bypass the AI classifier and never resolve to x', async () => {
+test('command-name mentions are not executed by lexical shortcuts', async () => {
     const replies = [];
     const { registerCommand } = require('../src/Plugin/crysCmd');
     registerCommand({
@@ -182,8 +184,26 @@ test('polite mention-status requests bypass the AI classifier and never resolve 
     const handled = await plogme.handleControlIntent({}, { chat: '12345@s.whatsapp.net' }, {
         reply: async value => replies.push(String(value))
     }, 'Please Run mention status now');
-    assert.equal(handled, true);
-    assert.deepEqual(replies, ['MENTION STATUS: ON']);
+    assert.equal(handled, false);
+    assert.deepEqual(replies, []);
+    assert.equal(plogme.inferCommandIntent('Please explain what mention status does'), null);
+});
+
+test('classifier keeps command explanations conversational and runs only explicit requests', async () => {
+    let prompt = '';
+    const explanation = await plogme.classifyIntent('Can you explain what the ping command does?', {}, '', async value => {
+        prompt = value;
+        return JSON.stringify({ action: 'chat', reply: 'The ping command checks whether the bot is online.' });
+    });
+    assert.equal(explanation.action, 'chat');
+    assert.match(prompt, /what a command does, how to use it/i);
+    assert.match(prompt, /explain the ping command.*is chat/i);
+
+    const explicit = await plogme.classifyIntent('Please run ping now', {}, '', async () =>
+        JSON.stringify({ action: 'run_command', command: 'ping' })
+    );
+    assert.equal(explicit.action, 'run_command');
+    assert.equal(explicit.command, 'ping');
 });
 
 test('Python and shell evaluation requests are not misrouted as registered bot commands', async () => {
@@ -376,6 +396,45 @@ test('live .plogme wrapper propagates the WhatsApp file receipt', async () => {
         assert.equal(sent[0].content.fileName, 'plogme-wrapper-test.bin');
         assert.match(replies.at(-1), /Message ID:.*wrapper-file-message-1/);
     } finally { try { fs.unlinkSync(binaryPath); } catch {} }
+});
+
+test('.plogme wrapper sends natural-language control through AI only for privileged users', async () => {
+    const aiCommand = require('../src/Commands/AI/plogme');
+    const { registerCommand } = require('../src/Plugin/crysCmd');
+    registerCommand({
+        name: 'brainintenttest',
+        execute: async (sock, m, { reply }) => reply('CLASSIFIER DISPATCHED')
+    });
+    const originalClassifier = plogme.classifyIntent;
+    let calls = 0;
+    plogme.classifyIntent = async (request, context, chat) => {
+        calls++;
+        assert.equal(request, 'run brainintenttest');
+        assert.equal(context.chatType, 'private');
+        assert.equal(chat, '12345@s.whatsapp.net');
+        return { action: 'run_command', command: 'brainintenttest' };
+    };
+    try {
+        const privilegedReplies = [];
+        await aiCommand.execute({}, { chat: '12345@s.whatsapp.net', sender: '12345@s.whatsapp.net' }, {
+            args: ['run', 'brainintenttest'],
+            isOwner: true,
+            reply: async value => privilegedReplies.push(String(value))
+        });
+        assert.match(privilegedReplies.at(-1), /CLASSIFIER DISPATCHED/);
+        assert.ok(privilegedReplies.some(value => /starting run command/i.test(value)));
+        assert.equal(calls, 1);
+
+        const publicReplies = [];
+        await aiCommand.execute({}, { chat: '12345@s.whatsapp.net' }, {
+            args: ['run', 'brainintenttest'],
+            reply: async value => publicReplies.push(String(value))
+        });
+        assert.equal(calls, 1);
+        assert.match(publicReplies.at(-1), /tell me what to do/i);
+    } finally {
+        plogme.classifyIntent = originalClassifier;
+    }
 });
 
 test('PLOGME converts raw upload URLs safely and classifies code files for CDN fallback', () => {
