@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { makeInMemoryStore } = require('plogme');
 const command = require('../src/Commands/Owner/store');
+const { bindMessageCache } = require('../src/Plugin/messageCache');
 
 test('.store sends a detailed current-chat media inventory to the owner DM with secrets redacted', async () => {
     const chat = '120363000000000000@g.us';
@@ -42,6 +43,13 @@ test('.store sends a detailed current-chat media inventory to the owner DM with 
                 } } },
             },
             {
+                key: { remoteJid: chat, id: 'STORE-STUB-4', fromMe: false, participant: '2348444444444@s.whatsapp.net' },
+                messageTimestamp: 1764780004,
+                messageStubType: 7,
+                messageStubParameters: ['redacted participant'],
+                message: { protocolMessage: { type: 0 } },
+            },
+            {
                 key: { remoteJid: otherChat, id: 'OTHER-CHAT-IMAGE', fromMe: false },
                 message: { imageMessage: { mimetype: 'image/jpeg', directPath: '/private/other-chat' } },
             },
@@ -65,6 +73,11 @@ test('.store sends a detailed current-chat media inventory to the owner DM with 
     assert.match(report, /imageMessage/);
     assert.match(report, /videoMessage/);
     assert.match(report, /viewOnce: true/);
+    assert.match(report, /STORE-TEXT-3/);
+    assert.match(report, /STORE-STUB-4/);
+    assert.match(report, /messageStubType: 7/);
+    assert.match(report, /messageStubParameters: 1 item\(s\)/);
+    assert.match(report, /nestedMessageKeys: protocolMessage/);
     assert.match(report, /directPath: \/media\/view-once\/image/);
     assert.match(report, /fileLength: 12345/);
     assert.match(report, /mediaKey: <redacted, 32 bytes, sha256:[a-f0-9]{12}>/);
@@ -97,4 +110,40 @@ test('.store can inventory the flat CODY Map-backed Store shape', async () => {
     assert.match(sent[0][1].text, /FLAT-1/);
     assert.match(sent[0][1].text, /documentMessage/);
     assert.match(sent[0][1].text, /fileName: report\.pdf/);
+});
+
+test('.store includes a short-lived deleted view-once snapshot after Baileys removes the active record', async () => {
+    const chat = '120363000000000000@g.us';
+    const id = 'STORE-DELETED-VIEW-ONCE';
+    const ev = new EventEmitter();
+    const store = makeInMemoryStore();
+    store.bind(ev);
+    const unbindCache = bindMessageCache(store, ev);
+    const envelope = {
+        key: { remoteJid: chat, id, fromMe: false, participant: '2348999999999@s.whatsapp.net' },
+        message: {
+            viewOnceMessageV2: { message: { imageMessage: {
+                mimetype: 'image/jpeg', viewOnce: true,
+                directPath: '/media/deleted-view-once', mediaKey: Buffer.alloc(32, 8),
+            } } },
+        },
+    };
+    try {
+        ev.emit('messages.upsert', { type: 'notify', messages: [envelope] });
+        ev.emit('messages.delete', { keys: [envelope.key] });
+        assert.equal(store.messages[chat].get(id), undefined);
+
+        const report = await command._inspectStore({ store, chat });
+        const text = report.chunks.join('\n');
+        assert.equal(report.messagesScanned, 0);
+        assert.equal(report.deletedSnapshots, 1);
+        assert.equal(report.mediaCount, 1);
+        assert.match(text, /recently deleted snapshot \(messages\.delete\)/);
+        assert.match(text, /STORE-DELETED-VIEW-ONCE/);
+        assert.match(text, /viewOnce: true/);
+        assert.match(text, /directPath: \/media\/deleted-view-once/);
+        assert.match(text, /15 minutes/);
+    } finally {
+        unbindCache();
+    }
 });

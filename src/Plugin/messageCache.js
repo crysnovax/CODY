@@ -17,7 +17,10 @@ const MEDIA_FIELDS = new Set([
 
 const MAX_CACHED_MESSAGES = 5000;
 const CACHE_TTL_MS = 60 * 60 * 1000;
+const DELETED_VIEW_ONCE_TTL_MS = 15 * 60 * 1000;
+const MAX_DELETED_VIEW_ONCE_MESSAGES = 250;
 const bestMessagesByStore = new WeakMap();
+const deletedViewOnceByStore = new WeakMap();
 
 function unwrapStoredMessage(record) {
     let current = record;
@@ -81,6 +84,53 @@ function getSidecar(store, create = false) {
         bestMessagesByStore.set(store, cache);
     }
     return cache || null;
+}
+
+function rememberDeletedViewOnce(store, remoteJid, id, reason) {
+    const message = getBestMessage(store, remoteJid, id);
+    if (!message || !isViewOnce(message)) return false;
+    let cache = deletedViewOnceByStore.get(store);
+    if (!cache) {
+        cache = new Map();
+        deletedViewOnceByStore.set(store, cache);
+    }
+    const key = cacheKey(remoteJid, id);
+    cache.delete(key);
+    cache.set(key, {
+        message: cloneSnapshot(message),
+        remoteJid,
+        id,
+        reason,
+        cachedAt: Date.now(),
+    });
+    const cutoff = Date.now() - DELETED_VIEW_ONCE_TTL_MS;
+    for (const [entryKey, entry] of cache) {
+        if (entry.cachedAt < cutoff) cache.delete(entryKey);
+    }
+    while (cache.size > MAX_DELETED_VIEW_ONCE_MESSAGES) {
+        cache.delete(cache.keys().next().value);
+    }
+    return true;
+}
+
+function getRecentlyDeletedViewOnceMessages(store, remoteJid) {
+    const cache = deletedViewOnceByStore.get(store);
+    if (!cache) return [];
+    const cutoff = Date.now() - DELETED_VIEW_ONCE_TTL_MS;
+    const results = [];
+    for (const [key, entry] of cache) {
+        if (entry.cachedAt < cutoff) {
+            cache.delete(key);
+            continue;
+        }
+        if (!remoteJid || entry.remoteJid === remoteJid) {
+            results.push({
+                ...entry,
+                message: cloneSnapshot(entry.message),
+            });
+        }
+    }
+    return results;
 }
 
 function getNativeMessage(store, remoteJid, id) {
@@ -196,7 +246,14 @@ function bindMessageCache(store, ev) {
         for (const { key, update } of updates || []) {
             if (!key?.remoteJid || !key?.id || !update || !Object.hasOwn(update, 'message')) continue;
             if (update.message === null) {
+                rememberDeletedViewOnce(store, key.remoteJid, key.id, 'message-null update');
+                if (key.remoteJidAlt && key.remoteJidAlt !== key.remoteJid) {
+                    rememberDeletedViewOnce(store, key.remoteJidAlt, key.id, 'message-null update');
+                }
                 clearBestMessage(store, key.remoteJid, key.id);
+                if (key.remoteJidAlt && key.remoteJidAlt !== key.remoteJid) {
+                    clearBestMessage(store, key.remoteJidAlt, key.id);
+                }
                 continue;
             }
             const updatedEnvelope = {
@@ -217,7 +274,11 @@ function bindMessageCache(store, ev) {
             return;
         }
         for (const key of deletion?.keys || []) {
-            clearBestMessage(store, key.remoteJidAlt || key.remoteJid, key.id);
+            const remoteJids = [...new Set([key.remoteJid, key.remoteJidAlt].filter(Boolean))];
+            for (const remoteJid of remoteJids) {
+                rememberDeletedViewOnce(store, remoteJid, key.id, 'messages.delete');
+                clearBestMessage(store, remoteJid, key.id);
+            }
         }
     };
 
@@ -235,6 +296,7 @@ module.exports = {
     bindMessageCache,
     clearBestMessage,
     getBestMessage,
+    getRecentlyDeletedViewOnceMessages,
     mediaPayloadScore,
     storeBestMessage,
     unwrapStoredMessage,

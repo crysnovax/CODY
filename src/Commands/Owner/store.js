@@ -1,6 +1,6 @@
 'use strict';
 
-const { getBestMessage, unwrapStoredMessage } = require('../../Plugin/messageCache');
+const { getBestMessage, getRecentlyDeletedViewOnceMessages, unwrapStoredMessage } = require('../../Plugin/messageCache');
 const { isViewOnce } = require('../../Plugin/viewOnce');
 
 const MEDIA_TYPES = new Map([
@@ -88,6 +88,45 @@ function collectMedia(envelope) {
     return found;
 }
 
+function describeRecord(envelope) {
+    const message = envelope?.message || {};
+    const nestedKeys = new Set();
+    const viewOnceMarkers = new Set();
+    const seen = new WeakSet();
+    function visit(value, path = [], depth = 0) {
+        if (!value || typeof value !== 'object' || Buffer.isBuffer(value)
+            || value instanceof Uint8Array || seen.has(value) || depth > 12) return;
+        seen.add(value);
+        for (const [key, child] of Object.entries(value)) {
+            if (SKIP_KEYS.has(key)) continue;
+            const childPath = [...path, key].join('.');
+            if (key.endsWith('Message') || key === 'conversation' || key.startsWith('viewOnce')) {
+                nestedKeys.add(childPath);
+            }
+            if (key.startsWith('viewOnce') && child) viewOnceMarkers.add(childPath);
+            if (key === 'viewOnce' && child === true) viewOnceMarkers.add(childPath);
+            if (child && typeof child === 'object') visit(child, [...path, key], depth + 1);
+        }
+    }
+    visit(message);
+    const key = envelope?.key || {};
+    const media = collectMedia(envelope);
+    const stubParameters = envelope?.messageStubParameters;
+    return {
+        messageId: key.id || 'unknown',
+        sender: key.participant || key.participantAlt || key.remoteJid || 'unknown',
+        fromMe: Boolean(key.fromMe),
+        timestamp: messageTimestamp(envelope),
+        topLevelKeys: Object.keys(message),
+        nestedKeys: [...nestedKeys].slice(0, 30),
+        viewOnce: Boolean(isViewOnce(message)),
+        viewOnceMarkers: [...viewOnceMarkers].slice(0, 20),
+        stubType: envelope?.messageStubType,
+        stubParameterCount: Array.isArray(stubParameters) ? stubParameters.length : 0,
+        mediaTypes: media.map(item => item.type),
+    };
+}
+
 function byteLength(value) {
     if (Buffer.isBuffer(value) || value instanceof Uint8Array) return value.byteLength;
     if (typeof value === 'string') return Buffer.byteLength(value);
@@ -169,27 +208,57 @@ function makeChunks(lines) {
 
 async function inspectStore({ store, chat }) {
     const messages = getChatRecords(store, chat);
+    const deletedSnapshots = getRecentlyDeletedViewOnceMessages(store, chat);
+    const records = messages.map(envelope => ({ envelope, source: 'active Store' }));
+    const activeIds = new Set(messages.map(envelope => envelope?.key?.id).filter(Boolean));
+    for (const snapshot of deletedSnapshots) {
+        if (!activeIds.has(snapshot.id)) {
+            records.push({ envelope: snapshot.message, source: `recently deleted snapshot (${snapshot.reason})` });
+        }
+    }
     const mediaRecords = [];
-    for (const envelope of messages) {
-        for (const media of collectMedia(envelope)) mediaRecords.push({ envelope, ...media });
+    for (const record of records) {
+        for (const media of collectMedia(record.envelope)) mediaRecords.push({ ...record, ...media });
     }
 
     const lines = [
-        '*CODY Store media diagnostic*',
+        '*CODY Store diagnostic*',
         `Chat: ${chat}`,
-        `Stored messages scanned: ${messages.length}`,
+        `Active Store messages scanned: ${messages.length}`,
+        `Recent deleted view-once snapshots: ${deletedSnapshots.length}`,
+        `Message records listed: ${records.length}`,
         `Media items found: ${mediaRecords.length}`,
-        'Media-key/hash values are redacted; URL query/fragment tokens are redacted.',
+        'Recent deleted snapshots expire after 15 minutes. Media-key/hash values and URL query/fragment tokens are redacted.',
         '',
     ];
-    if (!mediaRecords.length) {
-        lines.push('No stored media objects were found for this chat.');
+    if (!records.length) {
+        lines.push('No message records were found for this chat.');
     }
 
-    mediaRecords.forEach(({ envelope, type, path, media }, index) => {
+    records.forEach(({ envelope, source }, index) => {
+        const record = describeRecord(envelope);
+        lines.push(
+            `#${index + 1} message (${source})`,
+            `  messageId: ${record.messageId}`,
+            `  sender: ${record.sender}`,
+            `  fromMe: ${record.fromMe}`,
+            `  timestamp: ${record.timestamp}`,
+            `  topLevelKeys: ${record.topLevelKeys.join(', ') || '(none)'}`,
+            `  nestedMessageKeys: ${record.nestedKeys.join(', ') || '(none)'}`,
+            `  viewOnce: ${record.viewOnce}`,
+            `  viewOnceMarkers: ${record.viewOnceMarkers.join(', ') || '(none)'}`,
+            `  messageStubType: ${record.stubType ?? '(none)'}`,
+            `  messageStubParameters: ${record.stubParameterCount} item(s)`,
+            `  mediaTypes: ${record.mediaTypes.join(', ') || '(none)'}`,
+            '',
+        );
+    });
+
+    if (mediaRecords.length) lines.push('*Media payload details*', '');
+    mediaRecords.forEach(({ envelope, source, type, path, media }, index) => {
         const key = envelope.key || {};
         lines.push(
-            `#${index + 1} ${type}`,
+            `#${index + 1} ${type} (${source})`,
             `  messageId: ${key.id || 'unknown'}`,
             `  sender: ${key.participant || key.participantAlt || key.remoteJid || 'unknown'}`,
             `  fromMe: ${Boolean(key.fromMe)}`,
@@ -200,7 +269,12 @@ async function inspectStore({ store, chat }) {
             '',
         );
     });
-    return { messagesScanned: messages.length, mediaCount: mediaRecords.length, chunks: makeChunks(lines) };
+    return {
+        messagesScanned: messages.length,
+        deletedSnapshots: deletedSnapshots.length,
+        mediaCount: mediaRecords.length,
+        chunks: makeChunks(lines),
+    };
 }
 
 module.exports = {
@@ -220,7 +294,7 @@ module.exports = {
         for (const chunk of report.chunks) {
             await sock.sendMessage(recipient, { text: chunk });
         }
-        return reply(`Sent ${report.mediaCount} media item(s) from this chat’s Store (${report.messagesScanned} message(s) scanned) to your DM.`);
+        return reply(`Sent ${report.mediaCount} media item(s) from this chat’s Store (${report.messagesScanned} active message(s) scanned; ${report.deletedSnapshots} recent deleted view-once snapshot(s)) to your DM.`);
     },
     _inspectStore: inspectStore,
     _getChatRecords: getChatRecords,
