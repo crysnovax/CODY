@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const Module = require('node:module');
+const { bindMessageCache } = require('../src/Plugin/messageCache');
 
 const originalLoad = Module._load;
 let downloadedEnvelope;
@@ -76,6 +78,65 @@ test('vv falls back to full-envelope downloader when recovered quote download th
     assert.equal(downloadedEnvelope, envelope);
     assert.equal(typeof reuploadCallback, 'function');
     assert.equal(sent[0][1].image.toString(), 'fallback-view-once-bytes');
+});
+
+test('vv requests a missing view-once envelope from the linked phone before reporting failure', async () => {
+    mediaDownloadError = null;
+    const sent = [];
+    const chat = '120363409335395422@g.us';
+    const id = 'VV-PLACEHOLDER-RESEND-1';
+    const sparse = {
+        key: { remoteJid: chat, id, fromMe: false, participant: '176734297129201@lid' },
+        message: { imageMessage: { mimetype: 'image/jpeg', viewOnce: true } },
+    };
+    const full = {
+        key: sparse.key,
+        message: { imageMessage: {
+            mimetype: 'image/jpeg', viewOnce: true,
+            url: 'https://media.example/resend',
+            directPath: '/v/t62.7118-24/resend',
+            mediaKey: Buffer.alloc(32, 14),
+        } },
+    };
+    const store = { messages: new Map([[`${chat}:${id}`, { message: sparse, timestamp: Date.now() }]]) };
+    const ev = new EventEmitter();
+    const unbindCache = bindMessageCache(store, ev);
+    const previousGlobalStore = global.__codyMessageStore;
+    global.__codyMessageStore = store;
+    const sock = {
+        store,
+        ev,
+        sendMessage: async (...args) => { sent.push(args); },
+        updateMediaMessage: async message => message,
+        requestPlaceholderResend: async resendKey => {
+            assert.equal(resendKey.remoteJid, chat);
+            assert.equal(resendKey.id, id);
+            setImmediate(() => ev.emit('messages.upsert', { messages: [full], type: 'notify' }));
+            return 'placeholder-resend-request-id';
+        },
+    };
+    const message = {
+        body: '.vv',
+        chat,
+        sender: 'bot@s.whatsapp.net',
+        key: { remoteJid: chat, id: 'vv-command-resend' },
+        quoted: { ...sparse.message.imageMessage, key: sparse.key, id, chat },
+        getQuotedMessage: async () => ({ ...sparse, fakeObj: sparse }),
+    };
+
+    try {
+        await vv.execute(sock, message, {
+            args: [],
+            prefix: '.',
+            reply: async text => { throw new Error(text); },
+        });
+        assert.equal(downloadedEnvelope.message.imageMessage.directPath, '/v/t62.7118-24/resend');
+        assert.equal(sent[0][1].image.toString(), 'fallback-view-once-bytes');
+    } finally {
+        unbindCache();
+        if (previousGlobalStore === undefined) delete global.__codyMessageStore;
+        else global.__codyMessageStore = previousGlobalStore;
+    }
 });
 
 test('AutoVV status defaults to ON for a chat without an explicit override', async () => {

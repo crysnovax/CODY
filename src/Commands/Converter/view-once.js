@@ -178,6 +178,69 @@ function quotedContent(recovered) {
   return recovered?.fakeObj?.message || recovered?.message || recovered;
 }
 
+function hasUsableMediaPath(envelope) {
+  const content = unwrapViewOnce(envelope?.message || envelope);
+  const found = findMedia(content);
+  return !!(found?.media?.mediaKey && (found.media.url || found.media.directPath));
+}
+
+async function requestMissingQuotedMedia(sock, m, quotedEnvelope) {
+  if (typeof sock?.requestPlaceholderResend !== 'function') return null;
+  const key = quotedEnvelope?.key || m?.quoted?.key;
+  if (!key?.remoteJid || !key?.id) return null;
+
+  const activeStore = sock.store || global.__codyMessageStore;
+  const remoteJids = [key.remoteJid, m?.quoted?.chat, m?.chat];
+  const recover = async () => {
+    const message = await recoverMessageByKey({
+      store: activeStore,
+      sock,
+      remoteJids,
+      id: key.id,
+    }).catch(() => null);
+    return hasUsableMediaPath(message) ? message : null;
+  };
+
+  let onUpdate;
+  let timer;
+  let resolveResponse;
+  const response = new Promise(resolve => { resolveResponse = resolve; });
+  const checkForResponse = async () => {
+    const message = await recover();
+    if (message) resolveResponse(message);
+  };
+  onUpdate = () => { void checkForResponse(); };
+  sock.ev?.on?.('messages.upsert', onUpdate);
+  sock.ev?.on?.('messages.update', onUpdate);
+  timer = setTimeout(() => resolveResponse(null), 15_000);
+
+  try {
+    const resendKey = {
+      remoteJid: key.remoteJid,
+      id: key.id,
+      fromMe: Boolean(key.fromMe),
+      ...(key.participant ? { participant: key.participant } : {}),
+    };
+    await sock.requestPlaceholderResend(resendKey, {
+      key: resendKey,
+      messageTimestamp: quotedEnvelope?.messageTimestamp,
+      participant: quotedEnvelope?.participant,
+    });
+    const alreadyRecovered = await recover();
+    if (alreadyRecovered) return alreadyRecovered;
+    return await response;
+  } catch (error) {
+    console.warn('[VV PLACEHOLDER RESEND]', error?.message || error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+    sock.ev?.off?.('messages.upsert', onUpdate);
+    sock.ev?.off?.('messages.update', onUpdate);
+    sock.ev?.removeListener?.('messages.upsert', onUpdate);
+    sock.ev?.removeListener?.('messages.update', onUpdate);
+  }
+}
+
 async function downloadRecoveredQuoted(sock, recovered, content) {
   const envelope = recovered?.fakeObj?.message
     ? recovered.fakeObj
@@ -233,13 +296,13 @@ module.exports = {
       }
 
       // ───── MUST REPLY ─────
-      const recoveredQuoted = await recoverQuotedMessage(m);
+      let recoveredQuoted = await recoverQuotedMessage(m);
       let quoted = quotedContent(recoveredQuoted) || m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
       if (!quoted) {
         return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Reply to a view-once message.\n╰──────────────────');
       }
 
-      const quotedEnvelope = recoveredQuoted?.fakeObj?.message
+      let quotedEnvelope = recoveredQuoted?.fakeObj?.message
         ? recoveredQuoted.fakeObj
         : makeMessageEnvelope(recoveredQuoted || m, quoted);
 
@@ -256,7 +319,21 @@ module.exports = {
         }
       }
 
-      const found = findMedia(quoted);
+      let found = findMedia(quoted);
+      const canRequestMissingMedia = typeof sock?.requestPlaceholderResend === 'function'
+        && !!(quotedEnvelope?.key?.remoteJid && quotedEnvelope?.key?.id);
+      if (found && canRequestMissingMedia && !hasUsableMediaPath(quotedEnvelope)) {
+        const resentEnvelope = await requestMissingQuotedMedia(sock, m, quotedEnvelope);
+        if (resentEnvelope) {
+          recoveredQuoted = resentEnvelope;
+          quotedEnvelope = resentEnvelope;
+          quoted = unwrapViewOnce(quotedContent(resentEnvelope));
+          found = findMedia(quoted);
+        }
+        if (!hasUsableMediaPath(quotedEnvelope)) {
+          return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ WhatsApp did not return a downloadable copy of this view-once message.\n│ Keep your linked phone online, then ask the sender to resend it.\n╰──────────────────');
+        }
+      }
       if (!found) {
         const text = findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ No supported text or media found.\n╰──────────────────');
