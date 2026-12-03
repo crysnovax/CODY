@@ -46,6 +46,12 @@ const patches = [
     file: 'lib/Utils/rich-message-utils.js',
     from: "            language ||= 'javascript';\n            submessages.push({\n                messageType: RichSubMessageType.CODE,\n                codeMetadata: {\n                    codeLanguage: language,\n                    codeBlocks: tokenizeCode(code, language)",
     to: "            const codeLanguage = language || 'javascript';\n            submessages.push({\n                messageType: RichSubMessageType.CODE,\n                codeMetadata: {\n                    codeLanguage,\n                    codeBlocks: tokenizeCode(code, codeLanguage)"
+  },
+  {
+    id: 'allow-own-status-actions',
+    file: 'lib/Socket/status-actions.js',
+    from: "        if (await isOwnStatusAuthor(authorJid)) {\n            throw new Boom('Status actions require a status sent by another account', { statusCode: 400 });\n        }\n",
+    to: "        // CODY intentionally permits viewing/liking the connected account's own status.\n"
   }
 ];
 
