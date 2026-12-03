@@ -207,7 +207,8 @@ const originalSend = sock.sendMessage.bind(sock);
 const traceOutboundSends = process.env.CODY_TRACE_WA_SENDS === '1';
 attachOutboundAckTrace(sock, { enabled: traceOutboundSends });
 const submitOutbound = async (jid, content, options) => {
-    const shouldShowPresence = jid !== 'status@broadcast';
+    const presenceEnabled = getVar('CODY_PRESENCE_INDICATOR', true) !== false;
+    const shouldShowPresence = presenceEnabled && jid !== 'status@broadcast';
     if (shouldShowPresence) {
         await prepareReplyPresence(sock, jid, content);
     }
