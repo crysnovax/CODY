@@ -173,14 +173,21 @@ function quotedContent(recovered) {
 }
 
 async function downloadRecoveredQuoted(sock, recovered, content) {
-  if (typeof recovered?.download === 'function') {
-    const buffer = await recovered.download();
-    const found = findMedia(content);
-    return found ? { type: found.type, media: found.media, buffer } : null;
-  }
   const envelope = recovered?.fakeObj?.message
     ? recovered.fakeObj
     : makeMessageEnvelope(recovered, content);
+  if (typeof recovered?.download === 'function') {
+    try {
+      const buffer = await recovered.download();
+      const found = findMedia(content);
+      if (found && buffer) return { type: found.type, media: found.media, buffer };
+    } catch (error) {
+      // The serialized quote helper can fail even when the Store recovered a
+      // complete WebMessageInfo. Retry via Plogme's envelope-aware downloader
+      // below, which can also request a media reupload for stale paths.
+      console.warn('[VV RECOVERED DOWNLOAD FALLBACK]', error?.message || error);
+    }
+  }
   return downloadMedia(sock, content, envelope);
 }
 
@@ -317,7 +324,10 @@ module.exports = {
 
     } catch (err) {
       console.error('[VV ERROR]', err);
-      reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Error unlocking view-once.\n╰──────────────────');
+      const reason = String(err?.message || err || 'Unknown error')
+        .replace(/[\r\n\t]+/g, ' ')
+        .slice(0, 300);
+      reply(`╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Error unlocking view-once.\n│ Reason: ${reason}\n╰──────────────────`);
     }
   }
 };
