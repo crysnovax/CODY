@@ -437,6 +437,20 @@ setupPromotionGuard(sock);
                     if (!extractEditedMessage(incoming?.message) && !findSecretEncrypted(incoming?.message)) {
                         require('./library/quoted.js').cacheMessage?.(incoming);
                     }
+                    // A view-once stub carries no content at all: WhatsApp's
+                    // view_once fanout never delivers the media to linked
+                    // devices, so neither the Store nor a later quote has a
+                    // media key. Ask the phone for the real stanza now, while
+                    // it is online; the answer lands as a normal upsert and
+                    // AutoVV/.vv can then use the stored original.
+                    if (incoming?.key?.isViewOnce && !incoming?.message) {
+                        try {
+                            require('./src/Commands/Converter/view-once.js')
+                                .requestEarlyViewOnceResend?.(sock, incoming);
+                        } catch (err) {
+                            console.error('[VV EARLY RESEND ERROR]', err?.message || err);
+                        }
+                    }
                 } catch (err) {
                     console.error('[DELETED MESSAGE CACHE ERROR]', err?.message || err);
                 }

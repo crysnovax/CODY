@@ -178,16 +178,68 @@ function quotedContent(recovered) {
   return recovered?.fakeObj?.message || recovered?.message || recovered;
 }
 
-function hasUsableMediaPath(envelope) {
-  const content = unwrapViewOnce(envelope?.message || envelope);
-  const found = findMedia(content);
-  return !!(found?.media?.mediaKey && (found.media.url || found.media.directPath));
+function envelopeContent(envelope) {
+  return unwrapViewOnce(envelope?.message || envelope);
 }
+
+// A quoted view-once is stripped by WhatsApp down to `mimetype` + `viewOnce`:
+// no mediaKey, no url, no directPath. That quote can never be decrypted. Only a
+// complete stanza (the Store original or a resend from the linked phone)
+// carries the media key needed to download the media.
+function isDownloadable(media) {
+  return !!(media?.mediaKey && (media.url || media.directPath));
+}
+
+function hasUsableMediaPath(envelope) {
+  const found = findMedia(envelopeContent(envelope));
+  return isDownloadable(found?.media);
+}
+
+// The quote and the Store copy disagree whenever WhatsApp replaced one with an
+// opened/stripped payload, so never assume the recovered quote is the richer
+// of the two: always pick the candidate with the most complete media payload.
+function richestEnvelope(candidates) {
+  let best = null;
+  let bestScore = -1;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const score = mediaPayloadScore(envelopeContent(candidate));
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function resolveQuotedKey(m, envelope) {
+  const key = envelope?.key || m?.quoted?.key || {};
+  const id = key.id || m?.quoted?.id || m?.message?.extendedTextMessage?.contextInfo?.stanzaId;
+  if (!id) return null;
+  return {
+    ...key,
+    id,
+    remoteJid: key.remoteJid || m?.quoted?.chat || m?.chat,
+    ...(key.participant || m?.quoted?.sender ? { participant: key.participant || m?.quoted?.sender } : {}),
+  };
+}
+
+const pendingResendRequests = new Map();
+const RESEND_DEDUPE_TTL_MS = 20_000;
 
 async function requestMissingQuotedMedia(sock, m, quotedEnvelope) {
   if (typeof sock?.requestPlaceholderResend !== 'function') return null;
   const key = quotedEnvelope?.key || m?.quoted?.key;
   if (!key?.remoteJid || !key?.id) return null;
+
+  // The phone answers a placeholder resend once, so a second `.vv` for the same
+  // stanza must not start an overlapping wait that reports a false failure.
+  const now = Date.now();
+  for (const [pendingId, requestedAt] of pendingResendRequests) {
+    if (now - requestedAt > RESEND_DEDUPE_TTL_MS) pendingResendRequests.delete(pendingId);
+  }
+  if (pendingResendRequests.has(key.id)) return null;
+  pendingResendRequests.set(key.id, now);
 
   const activeStore = sock.store || global.__codyMessageStore;
   const remoteJids = [key.remoteJid, m?.quoted?.chat, m?.chat];
@@ -234,11 +286,71 @@ async function requestMissingQuotedMedia(sock, m, quotedEnvelope) {
     return null;
   } finally {
     clearTimeout(timer);
+    pendingResendRequests.delete(key.id);
     sock.ev?.off?.('messages.upsert', onUpdate);
     sock.ev?.off?.('messages.update', onUpdate);
     sock.ev?.removeListener?.('messages.upsert', onUpdate);
     sock.ev?.removeListener?.('messages.update', onUpdate);
   }
+}
+
+// Newest WhatsApp clients fan a view-once message out to companion devices as a
+// bare `key.isViewOnce` stub (the old `<unavailable type="view_once"/>`), so
+// nothing arrives that could be stored or quoted later. Ask the phone for the
+// real stanza as it arrives, while it is online, so the Store keeps a
+// downloadable original for AutoVV and `.vv`.
+const earlyResendRequested = new Map();
+const EARLY_RESEND_TTL_MS = 10 * 60 * 1000;
+
+function requestEarlyViewOnceResend(sock, envelope) {
+  const key = envelope?.key;
+  if (!key?.id || !key?.remoteJid) return false;
+  if (typeof sock?.requestPlaceholderResend !== 'function') return false;
+  if (!isAutoVVEnabled(key.remoteJid)) return false;
+
+  const now = Date.now();
+  for (const [id, requestedAt] of earlyResendRequested) {
+    if (now - requestedAt > EARLY_RESEND_TTL_MS) earlyResendRequested.delete(id);
+  }
+  if (earlyResendRequested.has(key.id)) return false;
+  earlyResendRequested.set(key.id, now);
+
+  const resendKey = {
+    remoteJid: key.remoteJid,
+    id: key.id,
+    fromMe: Boolean(key.fromMe),
+    ...(key.participant ? { participant: key.participant } : {}),
+  };
+  Promise.resolve()
+    .then(() => sock.requestPlaceholderResend(resendKey, {
+      key: resendKey,
+      messageTimestamp: envelope?.messageTimestamp,
+      participant: envelope?.participant,
+    }))
+    .catch(error => console.warn('[VV EARLY RESEND]', error?.message || error));
+  return true;
+}
+
+async function attemptMediaDownload(sock, recovered, envelope) {
+  const content = envelopeContent(envelope);
+  const errors = [];
+  if (typeof recovered?.download === 'function') {
+    try {
+      const buffer = await recovered.download();
+      const found = findMedia(content);
+      if (buffer && found) return { downloaded: { type: found.type, media: found.media, buffer } };
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    const downloaded = await downloadMedia(sock, content, envelope);
+    if (downloaded?.buffer) return { downloaded };
+  } catch (error) {
+    errors.push(error);
+    console.warn('[VV DOWNLOAD]', error?.message || error);
+  }
+  return { error: errors[errors.length - 1] || null };
 }
 
 async function downloadRecoveredQuoted(sock, recovered, content) {
@@ -306,36 +418,42 @@ module.exports = {
         ? recoveredQuoted.fakeObj
         : makeMessageEnvelope(recoveredQuoted || m, quoted);
 
-      // Unwrap current ephemeral/view-once envelopes.
-      let unwrapped = true;
-      while (unwrapped && quoted) {
-        unwrapped = false;
-        for (const key of ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'documentWithCaptionMessage']) {
-          if (quoted[key]?.message) {
-            quoted = quoted[key].message;
-            unwrapped = true;
-            break;
-          }
+      // WhatsApp strips the quoted copy down to `{ mimetype, viewOnce: true }`.
+      // The media key only survives on the original stanza, so look it up in the
+      // Store before trusting the quote; the two can disagree, and the Store
+      // copy is the only one that can still be decrypted.
+      const quotedKey = resolveQuotedKey(m, quotedEnvelope);
+      const activeStore = sock.store || global.__codyMessageStore;
+      const storedEnvelope = quotedKey
+        ? await recoverMessageByKey({
+            store: activeStore,
+            sock,
+            remoteJids: [quotedKey.remoteJid, m?.chat, m?.quoted?.chat],
+            id: quotedKey.id,
+          }).catch(error => {
+            console.warn('[VV STORE LOOKUP]', error?.message || error);
+            return null;
+          })
+        : null;
+      let envelope = richestEnvelope([storedEnvelope, quotedEnvelope]);
+
+      let found = findMedia(envelopeContent(envelope));
+      let resendAttempted = false;
+      if (found && !isDownloadable(found.media) && quotedKey) {
+        // Nothing on this device can decrypt the stripped quote. Asking the
+        // linked phone is the remaining path, and it only works while the
+        // message is fresh and that phone is online.
+        resendAttempted = true;
+        const resentEnvelope = await requestMissingQuotedMedia(sock, m, { ...quotedEnvelope, key: quotedKey });
+        if (resentEnvelope) {
+          envelope = richestEnvelope([resentEnvelope, envelope]) || envelope;
+          recoveredQuoted = resentEnvelope;
+          found = findMedia(envelopeContent(envelope));
         }
       }
 
-      let found = findMedia(quoted);
-      const canRequestMissingMedia = typeof sock?.requestPlaceholderResend === 'function'
-        && !!(quotedEnvelope?.key?.remoteJid && quotedEnvelope?.key?.id);
-      if (found && canRequestMissingMedia && !hasUsableMediaPath(quotedEnvelope)) {
-        const resentEnvelope = await requestMissingQuotedMedia(sock, m, quotedEnvelope);
-        if (resentEnvelope) {
-          recoveredQuoted = resentEnvelope;
-          quotedEnvelope = resentEnvelope;
-          quoted = unwrapViewOnce(quotedContent(resentEnvelope));
-          found = findMedia(quoted);
-        }
-        if (!hasUsableMediaPath(quotedEnvelope)) {
-          return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ WhatsApp did not return a downloadable copy of this view-once message.\n│ Keep your linked phone online, then ask the sender to resend it.\n╰──────────────────');
-        }
-      }
       if (!found) {
-        const text = findViewOnceText(quoted);
+        const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ No supported text or media found.\n╰──────────────────');
         if (cmd === vvpCmd) await sock.sendMessage(sender, { text });
         else await sock.sendMessage(m.chat, { text }, { quoted: m });
@@ -345,9 +463,25 @@ module.exports = {
       const type = found.type;
 
       // ───── DOWNLOAD BUFFER ─────
-      const downloaded = await downloadRecoveredQuoted(sock, recoveredQuoted, quoted)
-        || await downloadMedia(sock, quoted, quotedEnvelope);
-      const buffer = downloaded?.buffer;
+      const attempt = await attemptMediaDownload(sock, recoveredQuoted, envelope);
+      const buffer = attempt.downloaded?.buffer;
+      if (!buffer) {
+        // No media key survived anywhere, so this is not a download bug a retry
+        // can fix. Report what actually happened instead of "Error".
+        const reason = attempt.error?.message
+          ? String(attempt.error.message).replace(/[\r\n\t]+/g, ' ').slice(0, 200)
+          : '';
+        console.warn('[VV NO MEDIA KEY]', { id: quotedKey?.id, reason: reason || 'unknown' });
+        return reply(
+          '╭─❍ *CRYSNOVA AI V2.0*\n' +
+          '│ ✘ WhatsApp sent no media key with this view-once message.\n' +
+          '│ The quoted copy is stripped and the Store copy has no mediaKey either.' +
+          (resendAttempted ? '\n│ Asked the linked phone to resend the original; it did not answer.' : '') +
+          (reason ? `\n│ Reason: ${reason}` : '') +
+          '\n│ Keep the linked phone online, then try again while the message is fresh.\n' +
+          '╰──────────────────'
+        );
+      }
 
       const payload = buildMediaPayload(
         type,
@@ -529,6 +663,7 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
 };
 
 module.exports.isViewOnceEnvelope = isViewOnceEnvelope;
+module.exports.requestEarlyViewOnceResend = requestEarlyViewOnceResend;
 module.exports.findMedia = findMedia;
 module.exports.setAutoVV = function setAutoVV(chat, enabled) {
   autoVVChats[chat] = Boolean(enabled);
