@@ -1,6 +1,6 @@
 'use strict';
 
-const { mediaPayloadScore, unwrapStoredMessage } = require('./messageCache');
+const { getBestMessage, mediaPayloadScore, unwrapStoredMessage } = require('./messageCache');
 
 function candidateKeys(remoteJids, id) {
     return [...new Set((remoteJids || []).filter(Boolean).map(jid => `${jid}:${id}`))];
@@ -26,6 +26,7 @@ async function recoverMessageByKey({ store, sock, remoteJids = [], id }) {
     };
 
     for (const jid of [...new Set(remoteJids.filter(Boolean))]) {
+        try { add(getBestMessage(store, jid, id)); } catch {}
         if (typeof store?.loadMessage === 'function') {
             try { add(await store.loadMessage(jid, id, sock)); } catch {}
         }

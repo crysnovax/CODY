@@ -19,7 +19,7 @@ const { formatCommandPrefixes, formatCommandContent, hasRegisteredCommandPrefix 
 const { normalizePoolcardButtonMessage } = require('./src/Plugin/poolcardButtonRouter');
 const { extractEditedMessage, mergeEditAuthorKey, normalizeEditUpdate, normalizeEditUpdates: normalizePlogmeEditUpdates } = require('./src/Plugin/editEvent');
 const { decryptSecretEdit, findSecretEncrypted } = require('./src/Plugin/editDecrypt');
-const { storeBestMessage } = require('./src/Plugin/messageCache');
+const { bindMessageCache, storeBestMessage } = require('./src/Plugin/messageCache');
 const { prepareReplyPresence, clearReplyPresence } = require('./library/reply-presence');
 
 // Polyfill: sock.sendRichText was added as an alias for sock.sendMessage
@@ -381,6 +381,12 @@ setupPromotionGuard(sock);
     });
 
     try {
+        bindMessageCache(customStore, sock.ev);
+    } catch (err) {
+        console.error('[MESSAGE CACHE BIND ERROR]', err?.message || err);
+    }
+
+    try {
         const vv = require('./src/Commands/Converter/view-once.js');
         if (vv?.setup) vv.setup(sock, customStore);
     } catch {}
@@ -417,12 +423,6 @@ setupPromotionGuard(sock);
                     // routable message. A batch can contain a view-once
                     // message that is not the command selected below, and
                     // quoted recovery still needs that original WebMessageInfo.
-                    if (incoming?.key?.remoteJid && incoming?.key?.id && customStore?.messages?.set) {
-                        // A later opened-view-once update can replace the rich
-                        // media payload with a sparse `{ viewOnce: true }`
-                        // placeholder. Keep the richer envelope for quoted recovery.
-                        storeBestMessage(customStore, incoming);
-                    }
                     if (incoming?.key?.remoteJid && incoming?.key?.id
                         && !extractEditedMessage(incoming?.message)
                         && !findSecretEncrypted(incoming?.message)) {
