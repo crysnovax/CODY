@@ -78,6 +78,70 @@ test('vv falls back to full-envelope downloader when recovered quote download th
     assert.equal(sent[0][1].image.toString(), 'fallback-view-once-bytes');
 });
 
+test('AutoVV status defaults to ON for a chat without an explicit override', async () => {
+    const replies = [];
+    await vv.execute({ sendMessage: async () => {} }, {
+        body: '.autovv status',
+        chat: 'auto-vv-default-status@g.us',
+        sender: 'owner@s.whatsapp.net',
+    }, {
+        args: ['status'],
+        prefix: '.',
+        reply: async text => { replies.push(text); },
+    });
+
+    assert.match(replies[0], /AutoVV is ON/);
+});
+
+test('AutoVV recovers a richer original envelope from Store and sends it to the sender DM', async () => {
+    mediaDownloadError = null;
+    const sent = [];
+    const loads = [];
+    const chat = '120363409335395422@g.us';
+    const sender = '2349122083563@s.whatsapp.net';
+    const id = 'AUTOVV-STORE-RECOVERY-1';
+    const original = {
+        key: { remoteJid: chat, id, fromMe: false, participant: '176734297129201@lid' },
+        message: { imageMessage: {
+            mimetype: 'image/jpeg',
+            viewOnce: true,
+            url: 'https://media.example/autovv',
+            directPath: '/v/t62.7118-24/autovv',
+            mediaKey: Buffer.alloc(32, 11),
+        } },
+    };
+    const sparse = {
+        key: original.key,
+        message: { imageMessage: { mimetype: 'image/jpeg', viewOnce: true } },
+    };
+    const store = {
+        async loadMessage(jid, messageId) {
+            loads.push([jid, messageId]);
+            return sparse;
+        },
+        messages: new Map([[`${chat}:${id}`, { message: original, timestamp: Date.now() }]]),
+    };
+    const sock = {
+        sendMessage: async (...args) => { sent.push(args); },
+        updateMediaMessage: async message => message,
+    };
+    const m = {
+        chat,
+        sender,
+        key: { ...sparse.key },
+        message: sparse.message,
+        msg: sparse.message.imageMessage,
+    };
+
+    const handled = await vv.handleAutoVV(sock, m, sparse, store);
+
+    assert.equal(handled, true);
+    assert.deepEqual(loads, [[chat, id]]);
+    assert.equal(downloadedEnvelope, original);
+    assert.equal(sent[0][0], sender);
+    assert.equal(sent[0][1].image.toString(), 'fallback-view-once-bytes');
+});
+
 test('vv replies with the underlying media download error', async () => {
     mediaDownloadError = 'No valid media URL or directPath present in message';
     const replies = [];

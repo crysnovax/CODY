@@ -4,6 +4,8 @@ const { downloadContentFromMessage, downloadMediaMessage } = require('plogme');
 const { resolvePhoneJidWithMetadata } = require('../../Plugin/identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapShared, findMedia: findSharedMedia } = require('../../Plugin/viewOnce');
+const { recoverMessageByKey } = require('../../Plugin/messageRecovery');
+const { mediaPayloadScore } = require('../../Plugin/messageCache');
 
 const DATA_FILE = path.join(__dirname, '../../../database/vv-reactions.json');
 const AUTOVV_FILE = path.join(__dirname, '../../../database/autovv.json');
@@ -30,6 +32,10 @@ function saveTriggers() {
 function saveAutoVV() {
   fs.mkdirSync(path.dirname(AUTOVV_FILE), { recursive: true });
   fs.writeFileSync(AUTOVV_FILE, JSON.stringify(autoVVChats, null, 2));
+}
+function isAutoVVEnabled(chat) {
+  // Missing entries default to ON; an explicit `.autovv off` remains OFF.
+  return autoVVChats[chat] !== false;
 }
 function unwrapViewOnce(message) {
   let content = message;
@@ -213,7 +219,7 @@ module.exports = {
       if (cmd === autovvCmd) {
         const mode = (args[0] || 'status').toLowerCase();
         if (!['on', 'off', 'status'].includes(mode)) return reply(`Usage: ${autovvCmd} on | off | status`);
-        if (mode === 'status') return reply(`AutoVV is ${autoVVChats[m.chat] ? 'ON' : 'OFF'} in this chat.`);
+        if (mode === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.`);
         autoVVChats[m.chat] = mode === 'on';
         saveAutoVV();
         return reply(`AutoVV ${mode === 'on' ? 'enabled' : 'disabled'} in this chat.`);
@@ -334,21 +340,22 @@ module.exports = {
 
 // Called before command dispatch so AutoVV also handles view-once media
 // messages that contain no text or command prefix.
-module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
+module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
   try {
     const chat = m?.chat || mek?.key?.remoteJid;
-    if (!chat || !autoVVChats[chat] || (mek?.key?.fromMe && !m?.__editModeration && !mek?.__editModeration)) return false;
+    if (!chat || !isAutoVVEnabled(chat) || (mek?.key?.fromMe && !m?.__editModeration && !mek?.__editModeration)) return false;
 
     // Build the raw message envelope — check both mek.message and m.message
     // (smsg may have already copied it over). Also try the wrapper keys
     // directly on mek in case smsg stripped the outer envelope.
-    const rawEnvelope = sanitizeEnvelope(mek?.__rawMessage || mek?.message || m?.message || m?.msg);
+    const rawMessage = mek?.__rawMessage || mek?.message || m?.message || m?.msg;
+    const currentRawEnvelope = sanitizeEnvelope(rawMessage);
     const ownMessage = sanitizeEnvelope(m?.message);
     const ownMsg = sanitizeEnvelope(m?.msg);
 
     // Detect whether this is a view-once message by checking for the
     // wrapper keys at ANY nesting depth (ephemeral → viewOnce → media).
-    const hasViewOnceEnvelope = isViewOnceEnvelope(rawEnvelope) ||
+    const hasViewOnceEnvelope = isViewOnceEnvelope(currentRawEnvelope) ||
       isViewOnceEnvelope(ownMessage) || isViewOnceEnvelope(ownMsg);
     if (!hasViewOnceEnvelope) return false;
 
@@ -362,14 +369,36 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
       processedAutoVV.set(messageId, now);
     }
 
+    // Prefer the richest copy in CODY's active Store. WhatsApp can deliver a
+    // later opened-view-once update whose quoted/current payload has only
+    // `{ viewOnce: true }`, while the original upsert still has the media key
+    // and download path needed to decrypt the media.
+    const currentMessageEnvelope = mek?.message && mek?.key
+      ? mek
+      : makeMessageEnvelope(mek || m, rawMessage);
+    const activeStore = store || sock?.store || global.__codyMessageStore;
+    const storedEnvelope = messageId
+      ? await recoverMessageByKey({
+          store: activeStore,
+          sock,
+          remoteJids: [chat, currentMessageEnvelope?.key?.remoteJid, m?.chat],
+          id: messageId,
+        }).catch(error => {
+          console.error('[AUTOVV STORE RECOVERY]', error?.message || error);
+          return null;
+        })
+      : null;
+    const messageEnvelope = storedEnvelope &&
+      mediaPayloadScore(storedEnvelope) > mediaPayloadScore(currentMessageEnvelope)
+      ? storedEnvelope
+      : currentMessageEnvelope;
+    const rawEnvelope = sanitizeEnvelope(messageEnvelope?.__rawMessage || messageEnvelope?.message || rawMessage);
+
     // Try unwrapping from the raw envelope first (most reliable for detection)
     let content = unwrapShared(rawEnvelope);
 
     // If unwrap didn't change anything (no wrapper found), the message might
     // already be unwrapped by smsg — just use it directly.
-    const messageEnvelope = mek?.message
-      ? mek
-      : makeMessageEnvelope(mek || m, rawEnvelope);
     let media = await downloadMedia(sock, content, messageEnvelope);
 
     // Fallback: check if m.message has media directly (smsg unwrapped it)

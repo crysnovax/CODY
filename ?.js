@@ -160,25 +160,32 @@ module.exports = function setupMessageHandler(sock, customStore, handleMessage, 
         const moderated = await smsg(sock, editedEnvelope, customStore);
         if (!moderated) return null;
         const chat = moderated.chat || editedEnvelope.key?.remoteJid;
-        if (!chat || !require('./src/Plugin/moderationControl').isModerationEnabled(chat)) return moderated;
-        // Match the normal-message order: AntiVV gets first refusal. AutoVV
-        // only runs when AntiVV did not consume/delete the view-once message.
-        let antiVVHandled = false;
-        try {
-            antiVVHandled = await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(
-                sock, moderated, editedEnvelope
-            ) || false;
-        } catch (err) {
-            console.error('[ANTIVV EDIT ERROR]', err?.message || err);
-        }
-        if (!antiVVHandled) {
+        if (!chat) return moderated;
+        if (!require('./src/Plugin/moderationControl').isModerationEnabled(chat)) {
             try {
                 await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(
-                    sock, moderated, editedEnvelope
+                    sock, moderated, editedEnvelope, customStore
                 );
             } catch (err) {
                 console.error('[AUTOVV EDIT ERROR]', err?.message || err);
             }
+            return moderated;
+        }
+        // AntiVV still evaluates the original edit first. AutoVV runs afterward
+        // regardless, using the Store so a delete cannot discard the media copy.
+        try {
+            await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(
+                sock, moderated, editedEnvelope
+            );
+        } catch (err) {
+            console.error('[ANTIVV EDIT ERROR]', err?.message || err);
+        }
+        try {
+            await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(
+                sock, moderated, editedEnvelope, customStore
+            );
+        } catch (err) {
+            console.error('[AUTOVV EDIT ERROR]', err?.message || err);
         }
         for (const [moduleName, handlerName] of editAntiHandlers) {
             try {
@@ -771,15 +778,9 @@ try {
             try { await require('./src/Commands/Admin/antigroupstatus.js').handleAntiGroupStatus?.(sock, m, mek); } catch (err) { console.error('[ANTIGROUPSTATUS ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antibug.js').handleAntiBug?.(sock, m, mek); } catch (err) { console.error('[ANTIBUG ERROR]', err?.stack || err?.message || String(err)); }
             try { await require('./src/Commands/Admin/antibot.js').handleAntiBot?.(sock, m, mek); } catch (err) { console.error('[ANTIBOT ERROR]', err?.stack || err?.message || String(err)); }
-            // AntiVV must get the original envelope first. AutoVV may delete
-            // the group message while forwarding it, which can make AntiVV's
-            // later delete fail and suppress its configured warning/action.
-            // Only let AutoVV handle the message when AntiVV did not consume it.
-            let antiVVHandled = false;
-            try { antiVVHandled = await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek) || false; } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
-            if (!antiVVHandled) {
-                try { await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(sock, m, mek); } catch (err) { console.error('[AUTOVV ERROR]', err.message); }
-            }
+            // AntiVV evaluates the original envelope first. AutoVV runs after
+            // moderation hooks and uses Store recovery if one removed it.
+            try { await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek); } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antiimage.js').handleAntiImage?.(sock, m, mek); } catch (err) { console.error('[ANTIIMAGE ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antivideo.js').handleAntiVideo?.(sock, m, mek); } catch (err) { console.error('[ANTIVIDEO ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antiaudio.js').handleAntiAudio?.(sock, m, mek); } catch (err) { console.error('[ANTIAUDIO ERROR]', err.message); }
@@ -801,6 +802,10 @@ try {
             } catch {}
 
             }
+            // AutoVV is enabled by default and is independent of /antis group
+            // moderation settings. A group can explicitly opt out with
+            // `.autovv off`; the active Store is passed for sparse view-once payloads.
+            try { await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(sock, m, mek, customStore); } catch (err) { console.error('[AUTOVV ERROR]', err.message); }
             // ── DND — delete + reply when the bot is tagged (@crysnovax—FIX06-08-26) ──
             try {
                 const mention = require('./src/Commands/Owner/mention.js');
