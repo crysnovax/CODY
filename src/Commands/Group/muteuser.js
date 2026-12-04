@@ -95,11 +95,11 @@ return jid.split('@')[0];
 module.exports = {
 
 name:'muteuser',
-alias:['silence','shutup','unmuteuser',],
+alias:['silence','shutup','unmute','unmuteuser',],
 category:'Group',
 desc:'Mute system',
 
-execute: async(sock,m,{args,prefix,reply,isGroup,isAdmin,isBotAdmin,sender,mentionedJid})=>{
+execute: async(sock,m,{args,prefix,command,reply,isGroup,isAdmin,isBotAdmin,sender,mentionedJid})=>{
 
 if(!isGroup)
 return reply('✘ _*This command works only in groups*_');
@@ -112,8 +112,9 @@ db[chatId]={};
 
 /* ================= COMMAND TYPE ================= */
 
-const textLower=(m.text||'').toLowerCase();
-const isUnmute=textLower.startsWith(prefix+'unmute');
+const rawCommand=String(command||((m.text||'').trim().split(/\s+/)[0]||''));
+const invokedCommand=rawCommand.toLowerCase().replace(String(prefix||'').toLowerCase(),'');
+const isUnmute=invokedCommand==='unmute'||invokedCommand==='unmuteuser';
 
 /* ================= TARGET DETECTION ================= */
 
