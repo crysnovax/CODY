@@ -165,7 +165,7 @@ function createAntiMessageModeration({
             } catch (error) {
                 removalError = error;
                 console.error(`[${command.toUpperCase()} DELETE ERROR]`, error?.stack || error?.message || error);
-                if (action === 'delete') {
+                if (action === 'delete' && !removalError?.fallbackSucceeded) {
                     await sock.sendMessage(m.chat, { text: `${label} detected prohibited content, but WhatsApp rejected the delete request. The bot is already recognized as an admin; check the server log for the protocol error.` }, { quoted: mek }).catch(() => {});
                     return false;
                 }

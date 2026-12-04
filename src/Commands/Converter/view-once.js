@@ -714,9 +714,8 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
       const text = caption ? `${caption}\n${viewOnceText}` : viewOnceText;
       await sock.sendMessage(targetJid, { text });
     }
-    if (chat.endsWith('@g.us') && (typeof sock.sendMessage === 'function')) {
-      await sock.sendMessage(chat, { delete: mek?.__deleteKey || m?.__deleteKey || m?.key || mek?.key }).catch(() => {});
-    }
+    // AutoVV forwards a copy only. It must never revoke/delete the original
+    // view-once message; AntiVV owns deletion of view-once posts.
     await sock.sendMessage(chat, { react: { text: '👁️', key: m?.key || mek?.key } }).catch(() => {});
     return true;
   } catch (error) {
