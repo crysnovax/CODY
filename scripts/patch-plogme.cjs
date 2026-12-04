@@ -52,6 +52,12 @@ const patches = [
     file: 'lib/Socket/status-actions.js',
     from: "        if (await isOwnStatusAuthor(authorJid)) {\n            throw new Boom('Status actions require a status sent by another account', { statusCode: 400 });\n        }\n",
     to: "        // CODY intentionally permits viewing/liking the connected account's own status.\n"
+  },
+  {
+    id: 'status-author-jid-fields',
+    file: 'lib/Socket/status-actions.js',
+    from: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.remoteJidAlt, key?.remoteJid, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.remoteJidAlt, status?.sender, status?.from];\n",
+    to: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.sender, key?.from, status?.sender, status?.from];\n"
   }
 ];
 
