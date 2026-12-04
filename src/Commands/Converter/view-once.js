@@ -34,8 +34,25 @@ function saveAutoVV() {
   fs.writeFileSync(AUTOVV_FILE, JSON.stringify(autoVVChats, null, 2));
 }
 function isAutoVVEnabled(chat) {
-  // Missing entries default to ON; an explicit `.autovv off` remains OFF.
-  return autoVVChats[chat] !== false;
+  // Per-chat entries win. A missing entry follows the global `_all` flag,
+  // which defaults to ON so existing behaviour is unchanged. `/autovv on`
+  // therefore affects only this chat, while `/autovv on all` flips `_all`.
+  if (autoVVChats[chat] === true) return true;
+  if (autoVVChats[chat] === false) return false;
+  if (autoVVChats._all === true) return true;
+  if (autoVVChats._all === false) return false;
+  return true;
+}
+function getAutoVVMode() {
+  // Global delivery mode for AutoVV: 'dm' (owner DM, default) or 'chat' (same chat).
+  const mode = autoVVChats && typeof autoVVChats === 'object' ? autoVVChats._mode : null;
+  return mode === 'chat' ? 'chat' : 'dm';
+}
+function ownerJidFor(sock) {
+  const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
+  if (ownerNumber) return `${ownerNumber}@s.whatsapp.net`;
+  const botId = sock?.user?.id ? String(sock.user.id).split(':')[0].split('@')[0] + '@s.whatsapp.net' : null;
+  return botId;
 }
 function unwrapViewOnce(message) {
   let content = message;
@@ -392,12 +409,38 @@ module.exports = {
       const autovvCmd = prefix + 'autovv';
 
       if (cmd === autovvCmd) {
-        const mode = (args[0] || 'status').toLowerCase();
-        if (!['on', 'off', 'status'].includes(mode)) return reply(`Usage: ${autovvCmd} on | off | status`);
-        if (mode === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.`);
-        autoVVChats[m.chat] = mode === 'on';
+        const sub = (args[0] || 'status').toLowerCase();
+        const target = (args[1] || '').toLowerCase();
+        if (sub === 'mode') {
+          const requested = (args[1] || '').toLowerCase();
+          if (!['dm', 'chat'].includes(requested)) return reply(`Usage: ${autovvCmd} mode dm | chat`);
+          autoVVChats._mode = requested;
+          saveAutoVV();
+          return reply(requested === 'dm'
+            ? '`—͟͟͞͞👁️ AutoVV → sent to your DM`'
+            : '`—͟͟͞͞👁️ AutoVV → sent back to the same chat`');
+        }
+
+        // `/autovv on all` / `/autovv off all` (and the reversed form)
+        // flip AutoVV for every PM and group at once.
+        const allAction = sub === 'all' ? target : (target === 'all' ? sub : null);
+        if (allAction === 'on' || allAction === 'off') {
+          autoVVChats._all = allAction === 'on';
+          saveAutoVV();
+          return reply(allAction === 'on'
+            ? '`—͟͟͞͞👁️ AutoVV enabled for all PMs and groups`'
+            : '`—͟͟͞͞👁️ AutoVV disabled for all PMs and groups`');
+        }
+        if (sub === 'all' && target === 'status') {
+          return reply(`AutoVV all PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+        }
+
+        if (!['on', 'off', 'status', 'all'].includes(sub)) return reply(`Usage: ${autovvCmd} on | off | status | on all | off all | mode dm | chat`);
+        if (sub === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.\nAll PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+        // `/autovv on` / `/autovv off` touch only this chat.
+        autoVVChats[m.chat] = sub === 'on';
         saveAutoVV();
-        return reply(`AutoVV ${mode === 'on' ? 'enabled' : 'disabled'} in this chat.`);
+        return reply(`AutoVV ${sub === 'on' ? 'enabled' : 'disabled'} in this chat.`);
       }
 
       // ───── SET REACTION TRIGGER ─────
@@ -638,16 +681,38 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
       m?.key?.participant,
       m?.key?.participantAlt
     ].filter(Boolean);
-    const recipient = await resolvePhoneJidWithMetadata(sock, chat, senderCandidates)
-      || senderCandidates.find(jid => String(jid).endsWith('@s.whatsapp.net'))
-      || senderCandidates[0];
-    if (!recipient) return false;
+    const senderJid = senderCandidates.find(jid => String(jid).endsWith('@s.whatsapp.net'))
+      || senderCandidates[0]
+      || null;
+    const mode = getAutoVVMode();
+    const targetJid = mode === 'chat'
+      ? chat
+      : (ownerJidFor(sock) || senderJid);
+    if (!targetJid) return false;
+
+    const isGroup = String(chat).endsWith('@g.us');
+    let caption = '';
+    if (mode === 'dm') {
+      const DIV = '─────────────────';
+      let header = '';
+      if (isGroup) {
+        let groupName = 'Unknown Group';
+        try { const md = await sock.groupMetadata(chat); groupName = md?.subject || groupName; } catch {}
+        header += `▸ ${groupName}\n`;
+      }
+      const senderNumber = String(senderJid || '').split('@')[0];
+      header += `▸ @${senderNumber}`;
+      caption = `${DIV}\n  👁️  VIEW-ONCE UNLOCKED\n${DIV}\n${header}\n\n${DIV}`;
+    }
+
     if (media) {
-      const payload = buildMediaPayload(media.type, media.buffer, media.media, '');
+      const payload = buildMediaPayload(media.type, media.buffer, media.media, caption);
       if (!payload) return false;
-      await sock.sendMessage(recipient, payload);
+      if (senderJid) payload.mentions = [senderJid];
+      await sock.sendMessage(targetJid, payload);
     } else {
-      await sock.sendMessage(recipient, { text: viewOnceText });
+      const text = caption ? `${caption}\n${viewOnceText}` : viewOnceText;
+      await sock.sendMessage(targetJid, { text });
     }
     if (chat.endsWith('@g.us') && (typeof sock.sendMessage === 'function')) {
       await sock.sendMessage(chat, { delete: mek?.__deleteKey || m?.__deleteKey || m?.key || mek?.key }).catch(() => {});
@@ -667,4 +732,16 @@ module.exports.requestEarlyViewOnceResend = requestEarlyViewOnceResend;
 module.exports.findMedia = findMedia;
 module.exports.setAutoVV = function setAutoVV(chat, enabled) {
   autoVVChats[chat] = Boolean(enabled);
+};
+module.exports.getAutoVVMode = getAutoVVMode;
+module.exports.isAutoVVEnabled = isAutoVVEnabled;
+module.exports.setAutoVVAll = function setAutoVVAll(enabled) {
+  autoVVChats._all = Boolean(enabled);
+  saveAutoVV();
+};
+module.exports.getAutoVVAll = function getAutoVVAll() {
+  return autoVVChats._all !== false;
+};
+module.exports.setAutoVVMode = function setAutoVVMode(mode) {
+  if (mode === 'chat' || mode === 'dm') { autoVVChats._mode = mode; saveAutoVV(); }
 };

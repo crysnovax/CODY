@@ -792,9 +792,6 @@ try {
             try { await require('./src/Commands/Admin/antigroupstatus.js').handleAntiGroupStatus?.(sock, m, mek); } catch (err) { console.error('[ANTIGROUPSTATUS ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antibug.js').handleAntiBug?.(sock, m, mek); } catch (err) { console.error('[ANTIBUG ERROR]', err?.stack || err?.message || String(err)); }
             try { await require('./src/Commands/Admin/antibot.js').handleAntiBot?.(sock, m, mek); } catch (err) { console.error('[ANTIBOT ERROR]', err?.stack || err?.message || String(err)); }
-            // AntiVV evaluates the original envelope first. AutoVV runs after
-            // moderation hooks and uses Store recovery if one removed it.
-            try { await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek); } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antiimage.js').handleAntiImage?.(sock, m, mek); } catch (err) { console.error('[ANTIIMAGE ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antivideo.js').handleAntiVideo?.(sock, m, mek); } catch (err) { console.error('[ANTIVIDEO ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antiaudio.js').handleAntiAudio?.(sock, m, mek); } catch (err) { console.error('[ANTIAUDIO ERROR]', err.message); }
@@ -816,6 +813,9 @@ try {
             } catch {}
 
             }
+            // AntiVV deletes view-once messages in groups when enabled, independent
+            // of /antis, so every view-once is removed even with moderation off.
+            try { await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek); } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
             // AutoVV is enabled by default and is independent of /antis group
             // moderation settings. A group can explicitly opt out with
             // `.autovv off`; the active Store is passed for sparse view-once payloads.
