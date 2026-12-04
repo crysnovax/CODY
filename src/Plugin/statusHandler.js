@@ -63,8 +63,39 @@ function hasResolvedStatusAuthor(event) {
 function getStatusAuthorJid(event) {
     const key = event?.message?.key || event?.message?.fakeObj?.key || {};
     const candidates = key.remoteJid === 'status@broadcast'
-        ? [event?.authorJid, key.participant, key.participantAlt, key.remoteJidAlt, key.remoteJid, event?.message?.sender, event?.message?.from]
-        : [event?.authorJid, key.participant, key.remoteJid, key.participantAlt, key.remoteJidAlt, event?.message?.sender, event?.message?.from];
+        ? [
+            event?.authorJid,
+            key.participant,
+            key.participantAlt,
+            key.senderPn,
+            key.senderLid,
+            key.remoteJidAlt,
+            key.remoteJid,
+            key.sender,
+            key.from,
+            event?.message?.sender,
+            event?.message?.from,
+            event?.sender,
+            event?.from
+        ]
+        : [
+            event?.authorJid,
+            key.participant,
+            key.remoteJid,
+            key.participantAlt,
+            key.senderPn,
+            key.senderLid,
+            key.remoteJidAlt,
+            key.sender,
+            key.from,
+            event?.message?.sender,
+            event?.message?.from,
+            event?.sender,
+            event?.from
+        ];
+    // WhatsApp identifies status authors with PN or LID JIDs. Keep this check
+    // aligned with Plogme so CODY does not report a status as ready when
+    // Plogme would still be unable to resolve its author.
     return candidates.find(jid => ['pn', 'lid'].includes(jidKind(jid)));
 }
 
