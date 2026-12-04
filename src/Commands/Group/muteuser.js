@@ -95,7 +95,7 @@ return jid.split('@')[0];
 module.exports = {
 
 name:'muteuser',
-alias:['silence','shutup','unmute','unmuteuser',],
+alias:['silence','shutup','unmuteuser',],
 category:'Group',
 desc:'Mute system',
 
@@ -114,7 +114,7 @@ db[chatId]={};
 
 const rawCommand=String(command||((m.text||'').trim().split(/\s+/)[0]||''));
 const invokedCommand=rawCommand.toLowerCase().replace(String(prefix||'').toLowerCase(),'');
-const isUnmute=invokedCommand==='unmute'||invokedCommand==='unmuteuser';
+const isUnmute=invokedCommand==='unmuteuser';
 
 /* ================= TARGET DETECTION ================= */
 
