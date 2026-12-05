@@ -6,16 +6,21 @@ function supervisorState(name = process.env.CDLOG_NAME || 'cody') {
     const file = path.join(process.cwd(), '.cdlog', `${name}.json`);
     try {
         const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return state?.supervisorPid ? state : null;
+        const supervisorPid = Number(state?.supervisorPid);
+        if (!Number.isSafeInteger(supervisorPid) || supervisorPid <= 0) return null;
+        return { ...state, supervisorPid };
     } catch { return null; }
 }
 
 function requestRestart(reason = 'manual', delayMs = 0) {
     const restart = () => {
         const state = supervisorState();
-        if (state?.supervisorPid) {
+        // A cdlog child is directly parented by its supervisor. Requiring the
+        // PID in the state file to match our parent prevents a stale or
+        // replaced .cdlog file from signaling an unrelated process.
+        if (state?.supervisorPid === process.ppid && state.supervisorPid !== process.pid) {
             try {
-                process.kill(Number(state.supervisorPid), 'SIGHUP');
+                process.kill(state.supervisorPid, 'SIGHUP');
                 console.log(`[CDLOG] requested supervised restart: ${reason}`);
                 return true;
             } catch (error) {
@@ -27,8 +32,12 @@ function requestRestart(reason = 'manual', delayMs = 0) {
         process.exit(0);
         return false;
     };
-    if (delayMs > 0) setTimeout(restart, delayMs).unref?.();
-    else restart();
+    if (delayMs > 0) {
+        const timer = setTimeout(restart, delayMs);
+        timer.unref?.();
+        return timer;
+    }
+    return restart();
 }
 
 module.exports = { requestRestart, supervisorState };
