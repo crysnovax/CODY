@@ -590,6 +590,8 @@ function isAddressed(sock, m, options = {}) {
         const botJid = String(sock?.user?.id || '').replace(/:\d+@/, '@');
         const lid = sock?.user?.lid || '';
         if (mentioned.some(j => j === botJid || (lid && j === String(lid).replace(/:\d+@/, '@')))) return true;
+        const quotedKey = m?.quoted?.key || m?.quoted?.fakeObj?.key || {};
+        if (options.allowQuote !== false && (m?.quoted?.fromMe === true || quotedKey.fromMe === true)) return true;
         const quotedText = String(
             m?.quoted?.text
             || m?.quoted?.message?.extendedTextMessage?.text
@@ -810,8 +812,19 @@ const setEnabled = (_chat, v) => saveJson(FILES.toggle, { enabled: !!v });
 const isGlobalPrivateEnabled = () => isEnabled();
 const setGlobalPrivateEnabled = (v) => setEnabled(null, v);
 
-const getMode = (chat) => loadJson(FILES.mode)[chat] || 'tag';
-const setMode = (chat, mode) => { if (!['all', 'tag', 'contribute'].includes(mode)) return; const d = loadJson(FILES.mode); d[chat] = mode; saveJson(FILES.mode, d); };
+// Mode is a bot-wide policy, not a per-chat preference. Keep the chat
+// argument in the API for older callers, but ignore it when reading/writing.
+// The new shape is { mode: 'tag'|'all'|'contribute' }; legacy chat maps are
+// intentionally not used because they made behavior change unexpectedly per
+// group and private chat.
+const getMode = (_chat) => {
+    const state = loadJson(FILES.mode);
+    return ['all', 'tag', 'contribute'].includes(state.mode) ? state.mode : 'tag';
+};
+const setMode = (_chat, mode) => {
+    if (!['all', 'tag', 'contribute'].includes(mode)) return;
+    saveJson(FILES.mode, { mode });
+};
 
 const getTraining = () => loadJson(FILES.train).text || null;
 const setTraining = (text) => saveJson(FILES.train, { text: text || '' });
@@ -1845,7 +1858,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "unmute this user" -> {"action":"unmute_user","user":"mentioned"}\n` +
         `- "schedule a mute / set mutesch 5pm to 10am daily" -> {"action":"mutesch","start":"5pm","end":"10am","repeat":"daily"}\n` +
         `- "turn on/off all the antis / protections / security" -> {"action":"antis","state":"on"}\n` +
-        `- "set plogme mode to all/tag" -> {"action":"plogme_mode","mode":"all"}\n` +
+        `- "set the global plogme mode to all/tag/contribute" -> {"action":"plogme_mode","mode":"all"}\n` +
         `- "send/attach/share the file X" / "send me the pdf" / "send the file" -> {"action":"send_file","path":"<path>"}\n` +
         `- "find/search for X in my files/code" -> {"action":"search_file"|"search_code","query":"X"}\n` +
         `- "search the web for X" -> {"action":"search_web","query":"X"}\n` +
@@ -3278,7 +3291,8 @@ async function execute(sock, m, opts) {
         // `cody` is also a legacy command alias, but bare Cody/Cody AI must
         // remain conversational triggers in every Plogme mode. Prefixed
         // commands are still owned by the router.
-        if (isCommandLike && (isCommand || mode !== 'all') &&
+        const repliedToCody = !isCommand && isAddressed(sock, m, { allowQuote: true });
+        if (isCommandLike && (isCommand || mode !== 'all') && !repliedToCody &&
             !( !isCommand && isCodyAiInvocation(text))) return false;
 
         const autoReplyEnabled = isEnabled();
@@ -3359,7 +3373,9 @@ async function execute(sock, m, opts) {
         const codyAiInvocation = isCodyAiInvocation(body);
         const plogmeInvocation = /^(plogme|plg|plog)(\s|$)/i.test(body);
         const plogmeControlInvocation = plogmeInvocation && !/^(plogme|plg|plog)\s*$/i.test(body);
-        const addressed = isAddressed(sock, m, { allowQuote: !m.isGroup || mode !== 'tag' });
+        // A reply to Cody is an explicit address in every mode, including
+        // group tag mode. Prefixed commands remain owned by the normal router.
+        const addressed = isAddressed(sock, m, { allowQuote: true });
         let engaged = mode === 'all' || (m.isGroup && mode === 'tag'
             ? (isCommand || codyAiInvocation || addressed)
             : (codyAiInvocation || addressed));
@@ -3552,6 +3568,7 @@ module.exports = {
     isCreatorIdentityQuestion,
     creatorVcard,
     sendCreatorContact,
+    isAddressed,
     CREATOR_CONTACT,
     normalizeFetchedDocument,
     analyzeFetchedContent,
