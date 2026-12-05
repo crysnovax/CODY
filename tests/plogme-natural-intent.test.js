@@ -64,6 +64,54 @@ test('classifier accepts a model-selected play command from the tool catalog', a
     });
 });
 
+test('classifier converts a misclassified location message into a dedicated location action', async () => {
+    const intent = await plogme.classifyIntent('Okay start by sending location', {}, '', async () => JSON.stringify({
+        action: 'send_message',
+        jid: '157114836242558@lid',
+        text: 'Starting to send your location now...'
+    }));
+    assert.deepEqual(intent, { action: 'send_location' });
+});
+
+test('send_location executes the location command in the current chat', async () => {
+    const command = require('../src/Plugin/crysCmd').getCommand('location');
+    const original = command.execute;
+    const sent = [];
+    command.execute = async (sock, message) => {
+        sent.push([message.chat, { location: { degreesLatitude: 6.5, degreesLongitude: 3.4 } }]);
+        await sock.sendMessage(message.chat, sent.at(-1)[1]);
+    };
+    try {
+        const result = await plogme.executeIntent({ sendMessage: async (...args) => sent.push(args) }, {
+            chat: '12036301234567890@g.us', isGroup: true
+        }, {
+            userRequest: 'Okay start by sending location',
+            reply: async () => {}
+        }, { action: 'send_location' });
+        assert.equal(result.verified, true);
+        assert.equal(sent[0][0], '12036301234567890@g.us');
+        assert.deepEqual(sent[1][1], { location: { degreesLatitude: 6.5, degreesLongitude: 3.4 } });
+    } finally {
+        command.execute = original;
+    }
+});
+
+test('generic text sends ignore an unrequested @lid destination', async () => {
+    const sent = [];
+    const result = await plogme.executeIntent({
+        sendMessage: async (...args) => { sent.push(args); return { key: { id: 'msg-1' } }; }
+    }, { chat: '12036301234567890@g.us' }, {
+        userRequest: 'send this update here',
+        reply: async () => {}
+    }, {
+        action: 'send_message',
+        jid: '157114836242558@lid',
+        text: 'Starting to send your location now...'
+    });
+    assert.equal(result.verified, true);
+    assert.equal(sent[0][0], '12036301234567890@g.us');
+});
+
 test('ambiguous requests can return clarification without executing a command', async () => {
     const replies = [];
     const result = await plogme.executeIntent({}, { chat: 'test@s.whatsapp.net' }, {

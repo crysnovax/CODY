@@ -1762,7 +1762,7 @@ const KNOWN_ACTIONS = new Set([
     'send_file', 'make_pdf', 'zip', 'search_file', 'search_code', 'search_web', 'search_web_v2', 'fetch_url', 'api_inspector', 'env_check', 'environment', 'create_tool',
     'mission_create', 'mission_list', 'mission_status', 'mission_pause', 'mission_resume', 'mission_rollback',
     'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'read_file', 'rename_file',
-    'send_message', 'send_text', 'reply_to_message', 'send_rich_response', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'new_knowledge', 'recall_knowledge', 'update_knowledge', 'forget_knowledge', 'knowledge_health', 'get_user_info',
+    'send_message', 'send_text', 'reply_to_message', 'send_location', 'send_rich_response', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'new_knowledge', 'recall_knowledge', 'update_knowledge', 'forget_knowledge', 'knowledge_health', 'get_user_info',
     'get_message_context', 'inspect_quoted_message', 'inspect_chat_state', 'inspect_command', 'test_command', 'validate_intent', 'verify_result', 'retry_command', 'ask_clarification', 'request_confirmation', 'cancel_operation', 'learn_from_result', 'audit_log', 'reflect', 'make_plan', 'wait_for_operation', 'rollback_operation', 'inspect_recent_changes', 'check_dependencies', 'create_patch', 'send_media', 'research_report', 'extract_source_claims', 'compare_sources',
     'plan', 'isolated_command', 'eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix', 'tool_catalog', 'creator_contact',
 ]);
@@ -1881,6 +1881,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "inspect/analyze this image, video, audio, or document" -> {"action":"inspect_media"}\n` +
         `- "list/scan/show files in the bot folder or panel" -> {"action":"list_files","path":"<optional relative folder>"}\n` +
         `- "read/show/open this file" -> {"action":"read_file","path":"<relative path>"}\n` +
+        `- "send/share/give my current location" or "send location here" -> {"action":"send_location"}\n` +
         `- "send this message to <chat>" -> {"action":"send_message","jid":"<jid>","text":"<text>"}\n` +
         `- "send a poll" -> {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- "show group info/participants" -> use get_group_info or get_participants\n` +
@@ -1908,7 +1909,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
         `Possible actions: run_command, clarify, create_file, edit_file, delete_file, toggle_command, ` +
         `list_commands, reload, restart, status, memory, clear_memory, remember, forget, new_knowledge, recall_knowledge, update_knowledge, forget_knowledge, knowledge_health, ` +
-        `get_message_context, inspect_quoted_message, inspect_chat_state, inspect_command, test_command, validate_intent, verify_result, retry_command, ask_clarification, request_confirmation, cancel_operation, send_text, reply_to_message, send_rich_response, learn_from_result, audit_log, reflect, make_plan, wait_for_operation, rollback_operation, inspect_recent_changes, check_dependencies, create_patch, send_media, research_report, extract_source_claims, compare_sources, ` +
+        `get_message_context, inspect_quoted_message, inspect_chat_state, inspect_command, test_command, validate_intent, verify_result, retry_command, ask_clarification, request_confirmation, cancel_operation, send_text, reply_to_message, send_location, send_rich_response, learn_from_result, audit_log, reflect, make_plan, wait_for_operation, rollback_operation, inspect_recent_changes, check_dependencies, create_patch, send_media, research_report, extract_source_claims, compare_sources, ` +
         `test, fix_code, train, personality, dev, set_pp, group_name, group_pp, kick, promote, ` +
         `demote, mute_user, unmute_user, mutesch, antis, plogme_mode, send_file, make_pdf, zip, search_file, search_code, search_web, environment, create_tool, mission_create, mission_list, mission_status, mission_pause, mission_resume, mission_rollback, dependency_status, suggest_dependency, install_dependency, project_index, health, research_web, inspect_media, list_files, rename_file, plan, isolated_command, eval_js, eval_python, eval_shell, run_tests, lint_fix, tool_catalog, creator_contact, chat.\n\n` +
         `JSON shapes:\n` +
@@ -1939,7 +1940,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"dependency_status|suggest_dependency|install_dependency","package":"<name>"}\n` +
         `- {"action":"project_index"} {"action":"health"} {"action":"research_web","query":"<topic>"} {"action":"inspect_media"}\n` +
         `- {"action":"list_files","path":"<relative folder>"} {"action":"read_file","path":"<relative file>"} {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
-        `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
+        `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"send_location"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"remember_fact","fact":"<fact>"} {"action":"recall_fact","topic":"<topic>"}\n` +
         `- {"action":"new_knowledge","title":"<title>","type":"command","commands":["<canonical name or alias>"],"info":"<actionable instructions>","steps":["<ordered actionable step>"],"examples":["<optional example>"],"scope":"global"}\n` +
         `- {"action":"recall_knowledge","query":"<question>","limit":5} {"action":"update_knowledge","id":"KNOW-...","changes":{}} {"action":"forget_knowledge","id":"KNOW-..."} {"action":"knowledge_health"}\n` +
@@ -2064,6 +2065,14 @@ async function classifyIntent(userText, messageContext = {}, chat = '', ask = as
         intent.action = 'research_web';
         intent.query = request;
         intent.request = request;
+    }
+    // A location request is a media action, not a request to send a status
+    // sentence. If the model misclassifies it as generic text delivery, keep
+    // the operation in the current chat and use the real location command.
+    const asksToSendLocation = /\b(?:send|share|give|show|post|start)\b[\s\S]{0,35}\b(?:my\s+|our\s+|current\s+)?location\b/i.test(request)
+        || /\bsend\s+location\b/i.test(request);
+    if (asksToSendLocation && ['send_message', 'send_text', 'reply_to_message', 'chat'].includes(intent.action)) {
+        intent = { action: 'send_location' };
     }
     return intent;
 }
@@ -3017,10 +3026,24 @@ async function executeIntent(sock, m, opts, intent) {
                 return { handled: true };
             }
 
+            case 'send_location': {
+                const result = await runCommandAction(sock, m, opts, 'location live');
+                if (result !== true) await opts.reply(result);
+                return { handled: true, verified: result === true };
+            }
+
             case 'send_text':
             case 'reply_to_message':
             case 'send_message': {
-                const jid = String(intent.jid || intent.to || m.chat || '').trim();
+                const requestedJid = String(intent.jid || intent.to || '').trim();
+                const requestText = String(opts.userRequest || '').trim();
+                const explicitJid = requestText.match(/\b\d{5,}@(lid|s\.whatsapp\.net|g\.us)\b/i)?.[0] || '';
+                // The model may copy an @lid from message context into the
+                // destination even when the user never asked for a different
+                // chat. Never leak a generic send into a private chat: the
+                // current conversation is the safe default unless the user
+                // explicitly supplied a destination JID.
+                const jid = explicitJid || (requestedJid === m.chat ? requestedJid : String(m.chat || '')).trim();
                 const message = String(intent.text || intent.message || intent.body || '').trim();
                 if (!jid || !message) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
                 const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
