@@ -1289,6 +1289,28 @@ function commandNameList() {
         return names;
     } catch { return []; }
 }
+
+function commandToolCatalog() {
+    try {
+        const { getAll } = require('../../Plugin/crysCmd');
+        const seen = new Set();
+        const tools = [];
+        for (const [, cmd] of getAll()) {
+            const name = String(cmd?.name || '').toLowerCase();
+            if (!name || seen.has(name) || PLOGME_BLOCKED_COMMANDS.has(name) || typeof cmd.execute !== 'function') continue;
+            seen.add(name);
+            tools.push({
+                name,
+                aliases: Array.isArray(cmd.alias) ? cmd.alias.map(alias => String(alias).toLowerCase()).filter(Boolean) : [],
+                description: String(cmd.desc || cmd.description || '').slice(0, 240),
+                category: String(cmd.category || '').slice(0, 80),
+                usage: String(cmd.usage || `.${name} <arguments if needed>`).slice(0, 240),
+                examples: Array.isArray(cmd.examples) ? cmd.examples.slice(0, 3).map(String) : []
+            });
+        }
+        return tools.sort((a, b) => a.name.localeCompare(b.name));
+    } catch { return []; }
+}
 function isEvaluatorRequest(text) {
     const value = String(text || '');
     return /\b(?:run|execute|evaluate|test|try|use)\b[\s\S]{0,50}\b(?:python(?:3)?|javascript|js|shell|bash)\b/i.test(value) ||
@@ -1666,6 +1688,7 @@ async function handleControlIntent(sock, m, opts, text) {
 const KNOWN_ACTIONS = new Set([
     'run_command', 'create_file', 'edit_file', 'delete_file', 'toggle_command',
     'list_commands', 'reload', 'restart', 'status', 'memory', 'clear_memory',
+    'clarify',
     'remember', 'forget', 'test', 'fix_code', 'train', 'personality', 'dev', 'chat',
     // FIX11-08-26: real task intents — PLOGME carries these out directly with
     // the message context (quoted image, mentioned user) instead of trying to
@@ -1694,8 +1717,12 @@ function parseIntentJson(raw) {
     return null;
 }
 
+// Build the live registry-driven tool context used by the classifier. The
+// model selects a registered tool or asks for clarification; no phrase-specific
+// natural-language routing is performed here.
 function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
     const realCommands = commandNameList();
+    const toolCatalog = commandToolCatalog().slice(0, 180);
     const recentObserved = chat ? passiveContext.formatRecent(chat, 24) : '';
     const recentMemory = chat
         ? getMemory(chat).slice(-12).map(item =>
@@ -1752,6 +1779,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `"create_file" with the full file content. If they ask to edit/change/update/improve a file, use ` +
         `"edit_file" (provide "find" — the exact snippet to replace — and "content" — the replacement; or ` +
         `provide "content" alone to rewrite the whole file). ` +
+        `If a clear command is requested but a required detail is missing or multiple targets are plausible, ` +
+        `use {"action":"clarify","question":"Are you asking me to run ...?"} and do not execute anything. ` +
         `If they ask to delete/remove a file or command, use "delete_file". If they ask to fix or repair ` +
         `code, use "fix_code". If they ask to test/check code or a file, use "test". ` +
         `If they ask to toggle a command, use "toggle_command". ` +
@@ -1804,7 +1833,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- For multi-step work, use an executable "plan" with known actions and dependencies; do not stop after describing intended steps. Execute safe steps, inspect their actual outputs, and report completion or the precise blocker.\n` +
         `- Never claim a command ran, a file changed, a test passed, or a mission completed without observing and verifying its result. If a tool fails, use a safe alternative where possible; otherwise report the failure clearly rather than replying as if work is underway.\n` +
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
-        `Possible actions: run_command, create_file, edit_file, delete_file, toggle_command, ` +
+        `Possible actions: run_command, clarify, create_file, edit_file, delete_file, toggle_command, ` +
         `list_commands, reload, restart, status, memory, clear_memory, remember, forget, ` +
         `test, fix_code, train, personality, dev, set_pp, group_name, group_pp, kick, promote, ` +
         `demote, mute_user, unmute_user, mutesch, antis, plogme_mode, send_file, make_pdf, zip, search_file, search_code, search_web, environment, create_tool, mission_create, mission_list, mission_status, mission_pause, mission_resume, mission_rollback, dependency_status, suggest_dependency, install_dependency, project_index, health, research_web, inspect_media, list_files, rename_file, plan, isolated_command, eval_js, eval_python, eval_shell, run_tests, lint_fix, tool_catalog, creator_contact, chat.\n\n` +
@@ -1817,6 +1846,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"toggle_command","command":"<name>","state":"on|off"}\n` +
         `- {"action":"list_commands","category":"<optional>"}\n` +
         `- {"action":"reload"} {"action":"restart"} {"action":"status"} {"action":"memory"} {"action":"clear_memory"}\n` +
+        `- {"action":"clarify","question":"<one short confirmation or missing-detail question>"}\n` +
         `- {"action":"remember","fact":"<fact>"} {"action":"forget","index":1}\n` +
         `- {"action":"test","target":"<code or file path>"} {"action":"fix_code","code":"<code>"}\n` +
         `- {"action":"train","text":"<text>"} {"action":"personality","text":"<text>"}\n` +
@@ -1841,8 +1871,10 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"isolated_command","command":"<executable>","args":["<arg>"],"timeout":20000}\n` +
         `- {"action":"creator_contact"} (send the creator VCF only for an explicit current creator/contact request)\n` +
         `- {"action":"chat","reply":"<your short reply>"}\n\n` +
-        `Available commands (ONLY use these exact names for run_command):\n` +
-        (realCommands.length ? realCommands.slice(0, 160).join(', ') : '(command list unavailable)') +
+        `AVAILABLE COMMAND TOOLS (select only a canonical name from this catalog; aliases are accepted by the executor):\n` +
+        (toolCatalog.length ? JSON.stringify(toolCatalog) : '(command catalog unavailable)') +
+        `\n\nCanonical command names: ` +
+        (realCommands.length ? realCommands.slice(0, 180).join(', ') : '(none)') +
         `\n\n${PLOGME_GROUP_EXIT_RULE}` +
         refNote +
         `\n\nLIVE ENVIRONMENT SNAPSHOT (use this to reason about paths, runtime, and available workspace): ${JSON.stringify(environmentSnapshot())}` +
@@ -3086,6 +3118,13 @@ async function executeIntent(sock, m, opts, intent) {
                 return { handled: true };
             }
 
+            case 'clarify': {
+                const question = String(intent.question || intent.reply || '').trim();
+                if (!question) return { handled: false };
+                await opts.reply(question);
+                return { handled: true, clarification: true };
+            }
+
             case 'chat': {
                 // An empty AI "chat" intent must NOT be consumed silently —
                 // fall through so the normal chat brain answers instead.
@@ -3437,6 +3476,7 @@ module.exports = {
     toggleCommand,
     getToggledList,
     askAI,
+    commandToolCatalog,
     buildPrompt,
     isCreatorContactRequest,
     isCreatorIdentityQuestion,
