@@ -64,6 +64,7 @@ const { buildProjectIndex } = require('./plogme-project-index');
 const passiveContext = require('./plogme-context');
 const socialPolicy = require('./plogme-social');
 const knowledge = require('./plogme-knowledge');
+const agentTools = require('./plogme-agent-tools');
 
 const DATA_DIR = path.join(process.cwd(), 'database');
 const PENDING_FILE = path.join(DATA_DIR, 'plogme_pending.json');
@@ -1761,7 +1762,8 @@ const KNOWN_ACTIONS = new Set([
     'send_file', 'make_pdf', 'zip', 'search_file', 'search_code', 'search_web', 'search_web_v2', 'fetch_url', 'api_inspector', 'env_check', 'environment', 'create_tool',
     'mission_create', 'mission_list', 'mission_status', 'mission_pause', 'mission_resume', 'mission_rollback',
     'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'read_file', 'rename_file',
-    'send_message', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'new_knowledge', 'get_user_info',
+    'send_message', 'send_text', 'reply_to_message', 'send_rich_response', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'new_knowledge', 'recall_knowledge', 'update_knowledge', 'forget_knowledge', 'knowledge_health', 'get_user_info',
+    'get_message_context', 'inspect_quoted_message', 'inspect_chat_state', 'inspect_command', 'test_command', 'validate_intent', 'verify_result', 'retry_command', 'ask_clarification', 'request_confirmation', 'cancel_operation', 'learn_from_result', 'audit_log', 'reflect', 'make_plan', 'wait_for_operation', 'rollback_operation', 'inspect_recent_changes', 'check_dependencies', 'create_patch', 'send_media', 'research_report', 'extract_source_claims', 'compare_sources',
     'plan', 'isolated_command', 'eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix', 'tool_catalog', 'creator_contact',
 ]);
 
@@ -1884,6 +1886,11 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "show group info/participants" -> use get_group_info or get_participants\n` +
         `- "remember/recall this fact" -> use remember_fact or recall_fact\n` +
         `- "learn/record/save this new command knowledge" -> use new_knowledge only for durable operational command/workflow instructions; do not use it for ordinary conversation or user facts, and do not save it when it is already known.\n` +
+        `- "how do I use/recall/check learned command knowledge" -> use recall_knowledge; "update/remove knowledge" -> use update_knowledge or forget_knowledge only with an explicit ID.\n` +
+        `- Before acting on a reply, quote, media item, or ambiguous target, use get_message_context or inspect_quoted_message; use inspect_chat_state for mode, authorization, and pending-operation questions.\n` +
+        `- "inspect/explain/test command X" -> use inspect_command or test_command; "verify/check the result" -> use verify_result.\n` +
+        `- "retry X" -> use retry_command with a bounded attempt count; "cancel/stop operation X" -> use cancel_operation.\n` +
+        `- "ask me to confirm/clarify" -> use request_confirmation or ask_clarification and persist the pending intent.\n` +
         `- "rename X to Y" -> {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
         `- "make/generate/create a PDF from X" / "convert X to pdf" / "write a pdf about/on X" -> {"action":"make_pdf","path":"<path or topic>"} (or "content":"<text>" for pasted text)\n` +
         `- "zip/compress these files" -> {"action":"zip","files":["<path1>","<path2>"]}\n` +
@@ -1900,7 +1907,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- Never claim a command ran, a file changed, a test passed, or a mission completed without observing and verifying its result. If a tool fails, use a safe alternative where possible; otherwise report the failure clearly rather than replying as if work is underway.\n` +
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
         `Possible actions: run_command, clarify, create_file, edit_file, delete_file, toggle_command, ` +
-        `list_commands, reload, restart, status, memory, clear_memory, remember, forget, new_knowledge, ` +
+        `list_commands, reload, restart, status, memory, clear_memory, remember, forget, new_knowledge, recall_knowledge, update_knowledge, forget_knowledge, knowledge_health, ` +
+        `get_message_context, inspect_quoted_message, inspect_chat_state, inspect_command, test_command, validate_intent, verify_result, retry_command, ask_clarification, request_confirmation, cancel_operation, send_text, reply_to_message, send_rich_response, learn_from_result, audit_log, reflect, make_plan, wait_for_operation, rollback_operation, inspect_recent_changes, check_dependencies, create_patch, send_media, research_report, extract_source_claims, compare_sources, ` +
         `test, fix_code, train, personality, dev, set_pp, group_name, group_pp, kick, promote, ` +
         `demote, mute_user, unmute_user, mutesch, antis, plogme_mode, send_file, make_pdf, zip, search_file, search_code, search_web, environment, create_tool, mission_create, mission_list, mission_status, mission_pause, mission_resume, mission_rollback, dependency_status, suggest_dependency, install_dependency, project_index, health, research_web, inspect_media, list_files, rename_file, plan, isolated_command, eval_js, eval_python, eval_shell, run_tests, lint_fix, tool_catalog, creator_contact, chat.\n\n` +
         `JSON shapes:\n` +
@@ -1934,6 +1942,11 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"remember_fact","fact":"<fact>"} {"action":"recall_fact","topic":"<topic>"}\n` +
         `- {"action":"new_knowledge","title":"<title>","type":"command","commands":["<canonical name or alias>"],"info":"<actionable instructions>","steps":["<ordered actionable step>"],"examples":["<optional example>"],"scope":"global"}\n` +
+        `- {"action":"recall_knowledge","query":"<question>","limit":5} {"action":"update_knowledge","id":"KNOW-...","changes":{}} {"action":"forget_knowledge","id":"KNOW-..."} {"action":"knowledge_health"}\n` +
+        `- {"action":"get_message_context"} {"action":"inspect_quoted_message"} {"action":"inspect_chat_state"} {"action":"inspect_command","command":"<name>"} {"action":"test_command","command":"<name>"}\n` +
+        `- {"action":"validate_intent","request":"<request>","target":"<target>"} {"action":"verify_result","checks":[{"name":"<check>","ok":true}]} {"action":"retry_command","command":"<name>","args":"<args>","attempts":2}\n` +
+        `- {"action":"ask_clarification","question":"<question>","intent":{}} {"action":"request_confirmation","question":"<question>","intent":{}} {"action":"cancel_operation","id":"<operation id>"}\n` +
+        `- {"action":"send_text|reply_to_message","text":"<message>"} {"action":"send_rich_response","text":"<text>","table":{}} {"action":"learn_from_result","command":"<name>","verified":true,"info":"...","steps":["..."]} {"action":"audit_log","event":{}}\n` +
         `- {"action":"plan","goal":"<goal>","steps":[{"action":"<action>","dependsOn":[]}],"dryRun":true|false}\n` +
         `- {"action":"isolated_command","command":"<executable>","args":["<arg>"],"timeout":20000}\n` +
         `- {"action":"creator_contact"} (send the creator VCF only for an explicit current creator/contact request)\n` +
@@ -2197,7 +2210,7 @@ async function executeIntent(sock, m, opts, intent) {
             await opts.reply?.(`_✘ ${authorization.error}_`);
             return { handled: true, verified: false, error: authorization.error, code: authorization.code };
         }
-        const plan = action === 'plan' ? agentRuntime.makePlan(intent) : null;
+        const plan = ['plan', 'make_plan'].includes(action) ? agentRuntime.makePlan(intent) : null;
         if (agentRuntime.isDryRun(intent, opts)) {
             const preview = plan || agentRuntime.makePlan(intent);
             const lines = preview.steps.map((step, index) => `${index + 1}. ${step.action.replace(/_/g, ' ')}${step.path ? ` — ${step.path}` : ''}${step.command ? ` — ${step.command}` : ''}`);
@@ -2219,6 +2232,7 @@ async function executeIntent(sock, m, opts, intent) {
         }
 
         switch (action) {
+            case 'make_plan':
             case 'plan': {
                 if (!plan?.steps?.length) { await opts.reply('_✘ I need at least one valid step to build a plan._'); return { handled: true }; }
                 const planCheck = agentRuntime.validatePlan(plan);
@@ -3003,6 +3017,8 @@ async function executeIntent(sock, m, opts, intent) {
                 return { handled: true };
             }
 
+            case 'send_text':
+            case 'reply_to_message':
             case 'send_message': {
                 const jid = String(intent.jid || intent.to || m.chat || '').trim();
                 const message = String(intent.text || intent.message || intent.body || '').trim();
@@ -3012,11 +3028,18 @@ async function executeIntent(sock, m, opts, intent) {
                 const sendKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
                 const claim = agentRuntime.claimIdempotency(sendKey, JSON.stringify({ jid, message }));
                 if (!claim.fresh) { await opts.reply(`_*↩️ Duplicate send suppressed*_\n*Message ID:* ${claim.result?.messageId || 'already delivered'}`); return { handled: true, verified: true, duplicate: true, result: claim.result }; }
-                const sent = await sender(jid, { text: message });
+                const sent = await sender(jid, { text: message }, action === 'reply_to_message' ? { quoted: m } : undefined);
                 const delivery = { messageId: sent?.key?.id || null, jid };
                 agentRuntime.completeIdempotency(sendKey, delivery);
                 await opts.reply(`_*✅ Message sent to*_ ${jid}${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
                 return { handled: true, verified: Boolean(sent), outputs: delivery };
+            }
+
+            case 'send_rich_response': {
+                const rich = intent.table ? `*${intent.table.title || 'Table'}*\n${(intent.table.headers || []).join(' | ')}\n${(intent.table.rows || []).map(row => row.join(' | ')).join('\n')}` : intent.list ? (Array.isArray(intent.list) ? intent.list.map((item, index) => `${index + 1}. ${item}`).join('\n') : String(intent.list)) : intent.codeBlock ? `\`\`\`${intent.codeBlock.language || ''}\n${intent.codeBlock.code || ''}\n\`\`\`` : String(intent.text || '');
+                if (!rich.trim()) { await opts.reply('_✘ Provide text, list, table, or codeBlock content_'); return { handled: true, verified: false }; }
+                await opts.reply(rich);
+                return { handled: true, verified: true, outputs: { format: intent.table ? 'table' : intent.list ? 'list' : intent.codeBlock ? 'codeBlock' : 'text' } };
             }
 
             case 'make_poll': {
@@ -3063,6 +3086,171 @@ async function executeIntent(sock, m, opts, intent) {
                 }
                 await opts.reply(`_*✅ New operational knowledge saved.*_\n*Knowledge ID:* ${result.entry.id}\n*Title:* ${result.entry.title}\n*Commands:* ${result.entry.commands.map(name => `.${name}`).join(', ') || 'none'}`);
                 return { handled: true, verified: true, outputs: { id: result.entry.id, type: result.entry.type } };
+            }
+
+            case 'get_message_context':
+            case 'inspect_quoted_message': {
+                const context = agentTools.getMessageContext(m, { ...opts, pendingClarification: getPendingClarification(m?.chat || opts.chat) });
+                const output = action === 'inspect_quoted_message' ? context.quoted : context;
+                await opts.reply(`_*${action === 'inspect_quoted_message' ? 'Quoted message inspection' : 'Message context'}*_\n\`\`\`json\n${JSON.stringify(output, null, 2).slice(0, 7000)}\n\`\`\``);
+                return { handled: true, verified: true, outputs: output };
+            }
+
+            case 'inspect_chat_state': {
+                const mission = opts.missionId ? missions.getMission(opts.missionId) : null;
+                const state = { chat: m?.chat || opts.chat || null, mode: getMode(m?.chat), enabled: isEnabled(), authorized: opts.authorized === true, pendingClarification: getPendingClarification(m?.chat || opts.chat), mission: mission ? { id: mission.id, status: mission.status, cancelRequested: mission.cancelRequested } : null };
+                await opts.reply(`_*Chat state*_\n\`\`\`json\n${JSON.stringify(state, null, 2)}\n\`\`\``);
+                return { handled: true, verified: true, outputs: state };
+            }
+
+            case 'recall_knowledge': {
+                const matches = knowledge.search(intent.query || intent.topic || '', Math.min(Number(intent.limit) || 8, 20));
+                await opts.reply(`_*🧠 Operational knowledge (${matches.length})*_\n${matches.map(entry => `*${entry.id} — ${entry.title}*\n${entry.info}\nSteps: ${(entry.steps || []).map(step => step.instruction).join(' → ') || 'none'}`).join('\n\n') || '_No matching operational knowledge._'}`);
+                return { handled: true, verified: true, outputs: { count: matches.length, ids: matches.map(entry => entry.id) } };
+            }
+
+            case 'update_knowledge': {
+                const result = agentTools.updateKnowledge(intent.id, intent.changes || intent.knowledge || {});
+                await opts.reply(result.ok ? `_*✅ Knowledge updated with version history:*_ ${result.entry.id}` : `_✘ Knowledge update failed:_ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'forget_knowledge': {
+                const result = agentTools.forgetKnowledge(intent.id);
+                await opts.reply(result.ok ? `_*✅ Knowledge forgotten:*_ ${result.removed.id}` : `_✘ Knowledge removal failed:_ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'knowledge_health': {
+                const health = agentTools.knowledgeHealth();
+                await opts.reply(`_*Knowledge health:*_ ${health.ok ? 'OK' : 'ATTENTION REQUIRED'}\n*Records:* ${health.total}\n*Problems:* ${health.invalid.length + health.duplicateIds.length}`);
+                return { handled: true, verified: true, outputs: health };
+            }
+
+            case 'inspect_command':
+            case 'test_command': {
+                const result = action === 'inspect_command' ? agentTools.inspectCommand(intent.command || intent.name) : agentTools.testCommand(intent.command || intent.name);
+                await opts.reply(result.ok ? `_*${action === 'inspect_command' ? 'Command inspection' : 'Command test'}*_\n\`\`\`json\n${JSON.stringify(result, null, 2).slice(0, 7000)}\n\`\`\`` : `_✘ ${result.error || 'Command inspection failed'}_`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'validate_intent': {
+                const request = String(intent.request || opts.userRequest || '').trim();
+                const target = String(intent.target || '').trim();
+                const result = { ok: Boolean(request || target), clear: Boolean(request && (!intent.requiresTarget || target)), request, target, missing: !request ? ['request'] : (intent.requiresTarget && !target ? ['target'] : []) };
+                await opts.reply(result.ok ? '_*✅ Intent has enough information to continue.*_' : `_*⚠️ Clarification needed:*_ ${result.missing.join(', ')}`);
+                return { handled: true, verified: true, outputs: result };
+            }
+
+            case 'verify_result': {
+                const result = agentTools.verifyResult(intent);
+                await opts.reply(result.ok ? `_*✅ Result verified*_${result.checks.length ? ` (${result.checks.length} checks)` : ''}` : `_*✘ Verification failed:*_ ${result.failures} check(s)`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'ask_clarification':
+            case 'request_confirmation': {
+                const question = String(intent.question || intent.prompt || '').trim();
+                if (!question) { await opts.reply('_✘ Provide the clarification or confirmation question_'); return { handled: true, verified: false }; }
+                setPendingClarification(m?.chat || opts.chat, { type: action === 'request_confirmation' ? 'confirmation' : 'clarification', question, intent: intent.intent || intent, timestamp: Date.now() });
+                await opts.reply(question);
+                return { handled: true, verified: true, outputs: { pending: true, type: action } };
+            }
+
+            case 'cancel_operation': {
+                const result = agentTools.cancelOperation(intent.id || intent.operationId || opts.missionId);
+                await opts.reply(result.ok ? `_*✅ Operation cancelled:*_ ${result.operationId}` : `_✘ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'retry_command': {
+                const command = String(intent.command || '').trim();
+                const attempts = Math.max(1, Math.min(Number(intent.attempts) || 2, 3));
+                let result = false; let last = '';
+                for (let attempt = 1; attempt <= attempts && result !== true; attempt++) {
+                    result = await runCommandAction(sock, m, opts, `${command} ${String(intent.args || '').trim()}`.trim());
+                    if (result !== true) last = String(result || 'Command failed');
+                }
+                if (result !== true) await opts.reply(`_✘ Command failed after ${attempts} attempt(s):_ ${last}`);
+                else await opts.reply(`_*✅ Command succeeded after retry handling.*_`);
+                return { handled: true, verified: result === true, outputs: { attempts, ok: result === true } };
+            }
+
+            case 'learn_from_result': {
+                if (intent.verified !== true) { await opts.reply('_✘ Automatic learning requires an explicitly verified result_'); return { handled: true, verified: false }; }
+                const result = knowledge.add({ ...intent, type: intent.type || 'command' }, { source: 'verified-result', knownCommands: commandNameList() });
+                await opts.reply(result.added ? `_*✅ Learned verified knowledge:*_ ${result.entry.id}` : result.duplicate ? '_*ℹ️ This verified knowledge is already known; nothing saved.*_' : `_✘ Learning failed:_ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'audit_log': {
+                const entry = agentTools.audit({ request: opts.userRequest || intent.request || '', action: intent.tool || intent.action, event: intent.event || intent, chat: m?.chat || opts.chat, verified: intent.verified === true });
+                await opts.reply(`_*✅ Audit event recorded:*_ ${entry.at}`);
+                return { handled: true, verified: true, outputs: { at: entry.at } };
+            }
+
+            case 'reflect': {
+                const reflection = { understood: Boolean(opts.userRequest || intent.request), targetClear: Boolean(intent.target || intent.command || intent.path), resultObserved: intent.result != null || intent.verified === true, nextAction: intent.nextAction || null };
+                reflection.ready = reflection.understood && reflection.targetClear && (intent.requiresVerification !== true || reflection.resultObserved);
+                await opts.reply(`_*Reflection*_\n${reflection.ready ? 'Ready to proceed.' : 'More information or verification is required.'}`);
+                return { handled: true, verified: true, outputs: reflection };
+            }
+
+            case 'wait_for_operation': {
+                const operationId = String(intent.id || intent.operationId || opts.missionId || '').trim();
+                const mission = missions.getMission(operationId);
+                const result = mission ? { ok: true, operationId, status: mission.status, progress: mission.events?.slice(-5) || [], completed: ['completed', 'failed', 'blocked', 'cancelled'].includes(mission.status) } : { ok: false, error: `Operation not found: ${operationId || '(empty)'}` };
+                await opts.reply(result.ok ? `_*Operation ${operationId}: ${result.status}*_\n${result.progress.map(event => event.message || event.type).join('\n') || '_No progress events._'}` : `_✘ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'rollback_operation': {
+                const result = missions.rollbackMission(intent.id || intent.operationId, intent.snapshotId, { owner: m?.sender || opts.sender, chat: m?.chat || opts.chat });
+                await opts.reply(result.ok ? `_*✅ Operation rollback completed.*_` : `_✘ Rollback failed:_ ${result.error || 'snapshot unavailable'}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'inspect_recent_changes': {
+                let status = ''; let commits = '';
+                try { status = execSync('git status --short', { cwd: ROOT, encoding: 'utf8', timeout: 10000 }); commits = execSync('git log -5 --oneline', { cwd: ROOT, encoding: 'utf8', timeout: 10000 }); } catch (error) { await opts.reply(`_✘ Git inspection failed:_ ${error.message}`); return { handled: true, verified: false }; }
+                const result = { status: status.trim(), commits: commits.trim(), operations: getOps().slice(-10) };
+                await opts.reply(`_*Recent changes*_\n\`\`\`\n${status || '(clean)'}\n\n${commits}\n\`\`\``);
+                return { handled: true, verified: true, outputs: result };
+            }
+
+            case 'check_dependencies': {
+                const packageName = String(intent.package || intent.name || '').trim();
+                const result = packageName ? dependencies.localStatus(packageName) : { ok: true, package: 'project', note: 'Provide a package name for a package-specific check.' };
+                await opts.reply(result.ok ? `_*Dependency check*_\n${JSON.stringify(result)}` : `_✘ Dependency check failed:_ ${result.error}`);
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'create_patch': {
+                const result = { ok: true, preview: true, path: String(intent.path || ''), find: String(intent.find || ''), content: String(intent.content || ''), applies: false };
+                await opts.reply(`_*Patch preview created; nothing was applied.*_\nPath: ${result.path || '(unspecified)'}\nFind: ${result.find ? 'provided' : 'not provided'}\nReplacement: ${result.content ? 'provided' : 'not provided'}`);
+                return { handled: true, verified: true, outputs: result };
+            }
+
+            case 'send_media': {
+                const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
+                const media = intent.media || (intent.image ? { image: intent.image } : intent.video ? { video: intent.video } : intent.audio ? { audio: intent.audio } : intent.document ? { document: intent.document } : null);
+                if (typeof sender !== 'function' || !media) { await opts.reply('_✘ Media sender or media payload is unavailable_'); return { handled: true, verified: false }; }
+                const sent = await sender(String(intent.jid || intent.to || m.chat), { ...media, caption: intent.caption || undefined }, { quoted: m });
+                const result = { ok: Boolean(sent), messageId: sent?.key?.id || null };
+                await opts.reply(result.ok ? `_*✅ Media sent*_${result.messageId ? `\n*Message ID:* ${result.messageId}` : ''}` : '_✘ Media send returned no delivery key_');
+                return { handled: true, verified: result.ok, outputs: result };
+            }
+
+            case 'research_report':
+            case 'extract_source_claims':
+            case 'compare_sources': {
+                const query = String(intent.query || intent.topic || intent.request || '').trim();
+                if (!query) { await opts.reply('_✘ Provide a research question or source comparison request_'); return { handled: true, verified: false }; }
+                const research = await researchWeb(query, 3);
+                const claims = research.sources.map((source, index) => ({ claim: source.excerpt.slice(0, 500), source: source.url, title: source.title, confidence: source.excerpt ? 'medium' : 'low', index: index + 1 }));
+                const result = { ok: claims.length > 0, query, claims, sources: research.sources.map(source => ({ title: source.title, url: source.url })) };
+                await opts.reply(`_*Evidence report: ${query}*_\n${claims.map(item => `[${item.index}] ${item.claim}\n${item.source}`).join('\n\n') || '_No evidence found._'}`);
+                return { handled: true, verified: true, outputs: result };
             }
 
             case 'recall_fact':
