@@ -65,6 +65,8 @@ const passiveContext = require('./plogme-context');
 const socialPolicy = require('./plogme-social');
 
 const DATA_DIR = path.join(process.cwd(), 'database');
+const PENDING_FILE = path.join(DATA_DIR, 'plogme_pending.json');
+const PENDING_TTL_MS = 15 * 60 * 1000;
 const USER_CMD_DIR = path.join(__dirname, '../Commands/User');
 const ROOT = process.cwd();
 const CDN_BASE = String(process.env.CDN_URL || projectConfig.api?.cdn || '').replace(/\/$/, '');
@@ -107,6 +109,47 @@ async function uploadTextToCdn(buffer, filename, mimetype = 'text/plain') {
 // Generated files (PDFs / zips) land here so "send me the pdf" can find them.
 // (@crysnovax—FIX12-08-26)
 const OUT_DIR = path.join(DATA_DIR, 'plogme_output');
+
+function readPendingClarifications() {
+    try {
+        const data = JSON.parse(fs.readFileSync(PENDING_FILE, 'utf8'));
+        return data && typeof data === 'object' ? data : {};
+    } catch { return {}; }
+}
+
+function writePendingClarifications(data) {
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(PENDING_FILE, JSON.stringify(data, null, 2));
+    } catch {}
+}
+
+function getPendingClarification(chat) {
+    const key = String(chat || '').trim();
+    if (!key) return null;
+    const all = readPendingClarifications();
+    const item = all[key];
+    if (!item || Date.now() - Number(item.timestamp || 0) > PENDING_TTL_MS) {
+        if (item) { delete all[key]; writePendingClarifications(all); }
+        return null;
+    }
+    return item;
+}
+
+function setPendingClarification(chat, item) {
+    const key = String(chat || '').trim();
+    if (!key) return;
+    const all = readPendingClarifications();
+    all[key] = { ...item, timestamp: Date.now() };
+    writePendingClarifications(all);
+}
+
+function clearPendingClarification(chat) {
+    const key = String(chat || '').trim();
+    if (!key) return;
+    const all = readPendingClarifications();
+    if (all[key]) { delete all[key]; writePendingClarifications(all); }
+}
 
 // Refusal phrases that must never stand as a final answer. When the chat
 // brain produces one we re-ask once with a hard nudge, so "I can't do this /
@@ -1305,7 +1348,12 @@ function commandToolCatalog() {
                 description: String(cmd.desc || cmd.description || '').slice(0, 240),
                 category: String(cmd.category || '').slice(0, 80),
                 usage: String(cmd.usage || `.${name} <arguments if needed>`).slice(0, 240),
-                examples: Array.isArray(cmd.examples) ? cmd.examples.slice(0, 3).map(String) : []
+                examples: Array.isArray(cmd.examples) ? cmd.examples.slice(0, 3).map(String) : [],
+                parameters: cmd.argsSchema || cmd.parameters || {
+                    type: 'object',
+                    description: 'Command arguments are passed as text after the command name.',
+                    additionalProperties: true
+                }
             });
         }
         return tools.sort((a, b) => a.name.localeCompare(b.name));
@@ -1729,6 +1777,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
             `${item.role === 'assistant' ? 'Cody AI' : (item.sender || 'User')}: ${sanitizeMemoryContent(item.content)}`
         ).join('\n')
         : '';
+    const pending = getPendingClarification(chat);
     // Design-from-reference: when the owner asks to create a new command/file
     // "like/referencing/based on our existing X", attach the real source of X
     // so the AI mirrors the bot's actual format instead of inventing its own.
@@ -1781,6 +1830,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `provide "content" alone to rewrite the whole file). ` +
         `If a clear command is requested but a required detail is missing or multiple targets are plausible, ` +
         `use {"action":"clarify","question":"Are you asking me to run ...?"} and do not execute anything. ` +
+        (pending ? `There is a pending clarification for this chat: ${JSON.stringify(pending)}. Treat the current message as a possible answer to that question; only execute the stored intended action when the answer supplies its missing details, otherwise ask again or clear it if unrelated. ` : '') +
         `If they ask to delete/remove a file or command, use "delete_file". If they ask to fix or repair ` +
         `code, use "fix_code". If they ask to test/check code or a file, use "test". ` +
         `If they ask to toggle a command, use "toggle_command". ` +
@@ -2288,7 +2338,18 @@ async function executeIntent(sock, m, opts, intent) {
                 const result = await runCommandAction(sock, m, opts, target);
                 if (result !== true) await opts.reply(result);
                 logOp('run', `ran command: ${String(intent.command || '').slice(0, 60)}`);
-                return { handled: true };
+                const verified = result === true;
+                if (verified) clearPendingClarification(m?.chat || opts.chat);
+                return {
+                    handled: true,
+                    verified,
+                    result: {
+                        tool: String(intent.command || '').toLowerCase(),
+                        args: intent.args || '',
+                        ok: verified,
+                        error: verified ? null : String(result || 'Command failed')
+                    }
+                };
             }
 
             case 'create_file': {
@@ -3121,6 +3182,13 @@ async function executeIntent(sock, m, opts, intent) {
             case 'clarify': {
                 const question = String(intent.question || intent.reply || '').trim();
                 if (!question) return { handled: false };
+                setPendingClarification(m?.chat || opts.chat, {
+                    request: String(opts.userRequest || intent.request || '').slice(0, 1200),
+                    question,
+                    intendedAction: String(intent.intendedAction || 'run_command'),
+                    command: intent.command ? String(intent.command).toLowerCase() : null,
+                    missing: Array.isArray(intent.missing) ? intent.missing.slice(0, 8) : []
+                });
                 await opts.reply(question);
                 return { handled: true, clarification: true };
             }
@@ -3477,6 +3545,8 @@ module.exports = {
     getToggledList,
     askAI,
     commandToolCatalog,
+    getPendingClarification,
+    clearPendingClarification,
     buildPrompt,
     isCreatorContactRequest,
     isCreatorIdentityQuestion,
