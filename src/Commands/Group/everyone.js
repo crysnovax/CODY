@@ -16,11 +16,14 @@ module.exports = {
 
     execute: async (sock, m, {
         args = [], prefix = '.', reply,
-        config, getVar, isAdmin, isOwner, isSudo, isDual, groupMeta
+        config, getVar, isAdmin, isGroupAdmin, isOwner, isSudo, isDual, groupMeta
     }) => {
         try {
-            if (!canTag({ config, getVar, isAdmin, isOwner, isSudo, isDual })) {
-                return reply(`ⓘ Only group admins/moderators or bot staff can use ${prefix}everyone while the bot is private.`);
+            if (!m?.isGroup || !String(m?.chat || '').endsWith('@g.us')) {
+                return reply('ⓘ This command can only be used inside a group.');
+            }
+            if (!canTag({ isAdmin, isGroupAdmin, isOwner, isSudo, isDual })) {
+                return reply(`ⓘ Only group admins/moderators or bot staff can use ${prefix}everyone.`);
             }
 
             const text = (Array.isArray(args) ? args.join(' ') : String(args || '')).trim()

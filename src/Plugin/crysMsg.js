@@ -3,7 +3,7 @@ const { getCommand, getAll } = require('./crysCmd');
 const { getVar, resolvePrefix } = require('./configManager');
 const { normalizePoolcardButton, normalizePoolcardButtonMessage } = require('./poolcardButtonRouter');
 const { isAllAdminEnabled, hasAllAdminAccess, isAllAdminCommandBlocked, canManageAllAdmin } = require('./allAdminAccess');
-const { participantJids, resolveMentionedJidsWithMetadata } = require('./identityUtils');
+const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } = require('./identityUtils');
 const executionToggle = require('./executionToggle');
 const chalk = require('chalk');
 const fs    = require('fs');
@@ -374,12 +374,27 @@ const handleMessage = async (sock, m, store) => {
                 adminJids.includes(senderLid) ||
                 adminPhones.includes(senderPhone);
 
+            // WhatsApp may identify the current sender with a LID while the
+            // participant record exposes only the phone JID (or the reverse).
+            // Compare mapped identity variants before declaring the sender a
+            // non-admin.
+            if (!isAdmin) {
+                isAdmin = (await Promise.all(adminJids.map(adminJid =>
+                    identitiesOverlap(sock, senderJid || senderLid, adminJid)
+                ))).some(Boolean);
+            }
+
             // isOwnerAdmin — is the bot owner an admin in this group?
             const ownerJidFull = `${ownerNum}@s.whatsapp.net`;
             isOwnerAdmin = adminJids.some(j =>
                 j === ownerJidFull ||
                 j.split('@')[0] === ownerNum
             );
+            if (!isOwnerAdmin && ownerNum) {
+                isOwnerAdmin = (await Promise.all(adminJids.map(adminJid =>
+                    identitiesOverlap(sock, ownerJidFull, adminJid)
+                ))).some(Boolean);
+            }
 
             // The bot runs on the OWNER's WhatsApp account, so if the owner is
             // an admin here, the bot IS an admin here too — no separate
@@ -388,6 +403,11 @@ const handleMessage = async (sock, m, store) => {
                 adminJids.includes(botJid) ||
                 adminPhones.includes(botPhone) ||
                 isOwnerAdmin;
+            if (!isBotAdmin && botJid) {
+                isBotAdmin = (await Promise.all(adminJids.map(adminJid =>
+                    identitiesOverlap(sock, botJid, adminJid)
+                ))).some(Boolean);
+            }
         } else {
             // Private chats do not have group metadata, but WhatsApp can still
             // deliver mentions/replies as @lid. Resolve them through Baileys'
