@@ -100,8 +100,14 @@ async function createStickerAudioPayload(target, audioUrl = '') {
             } else {
                 const oggPath = tempName('saudio-vid-sound', stamp, 'ogg')
                 try {
-                    await execAsync(`ffmpeg -y -i "${inPath}" -vn -c:a libopus -b:a 32k -ar 48000 -ac 1 -t 3 "${oggPath}"`)
+                    // Sticker audio is embedded as a real WhatsApp audioMessage.
+                    // Keep the stream explicitly Opus/Ogg and use the same
+                    // mono 48 kHz profile as the known-good sticker-audio
+                    // fixture. Generic low-bitrate extraction can render the
+                    // sticker correctly while WhatsApp rejects its sound.
+                    await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t 3 -f ogg "${oggPath}"`)
                     audioBuffer = fs.readFileSync(oggPath)
+                    if (!audioBuffer.length || audioBuffer.subarray(0, 4).toString() !== 'OggS') throw new Error('Video audio conversion did not produce a valid Ogg stream')
                     stickerAudio = { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
                 } finally {
                     try { fs.unlinkSync(oggPath) } catch {}

@@ -1,5 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const saudio = require('../src/Commands/Media/sa.js');
 
@@ -58,4 +62,36 @@ test('saudio add rejects media other than sticker or audio', async () => {
   };
   await saudio.execute(h.sock, { ...message, quoted: image }, { args: ['add'], reply: h.reply });
   assert.match(h.replies[0], /only accepts/);
+});
+
+test('video saudio extracts a WhatsApp-compatible mono Opus Ogg stream', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cody-saudio-video-'));
+  const videoPath = path.join(directory, 'input.mp4');
+  const audioPath = path.join(directory, 'output.ogg');
+  try {
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=1.2',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', videoPath
+    ], { stdio: 'ignore' });
+    const payload = await saudio.createStickerAudioPayload({
+      mtype: 'videoMessage',
+      message: { videoMessage: {} },
+      download: async () => fs.readFileSync(videoPath)
+    });
+    const audio = Buffer.from(payload.stickerAudio.url.split(',')[1], 'base64');
+    fs.writeFileSync(audioPath, audio);
+    const probe = execFileSync('ffprobe', [
+      '-v', 'error', '-select_streams', 'a:0',
+      '-show_entries', 'stream=codec_name,sample_rate,channels',
+      '-of', 'json', audioPath
+    ], { encoding: 'utf8' });
+    const stream = JSON.parse(probe).streams[0];
+    assert.equal(audio.subarray(0, 4).toString(), 'OggS');
+    assert.equal(stream.codec_name, 'opus');
+    assert.equal(stream.sample_rate, '48000');
+    assert.equal(stream.channels, 1);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
