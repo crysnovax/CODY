@@ -32,5 +32,16 @@ test('PLOGME send_file uses the live socket sender when opts.sendMessage is abse
     assert.equal(sent[0].jid, '12345@s.whatsapp.net');
     assert.equal(sent[0].content.fileName, 'mention.js');
     assert.ok(Buffer.isBuffer(sent[0].content.document));
-    assert.ok(replies.some(reply => /File sent/i.test(reply)));
+    assert.equal(result.verified, true);
+    assert.deepEqual({
+        path: result.outputs.path,
+        deliveryMode: result.outputs.deliveryMode,
+        messageId: result.outputs.messageId
+    }, {
+        path: 'src/Commands/Owner/mention.js',
+        deliveryMode: 'cdn',
+        messageId: 'file-1'
+    });
+    assert.match(result.outputs.cdnUrl, /^https:\/\/cdn\.crysnovax\.link\//);
+    assert.deepEqual(replies, []);
 });

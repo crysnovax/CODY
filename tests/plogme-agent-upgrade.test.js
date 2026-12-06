@@ -379,8 +379,7 @@ test('PLOGME routes natural-language file requests to send_file and verifies del
     assert.equal(handled, true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].content.fileName, 'mention.js');
-    assert.match(replies.at(-1), /File sent/);
-    assert.match(replies.at(-1), /file-message-1/);
+    assert.deepEqual(replies, []);
 });
 
 test('PLOGME does not claim a file was sent without a WhatsApp message key', async () => {
@@ -447,7 +446,7 @@ test('PLOGME normalizes malformed emphasis without altering ordinary bold marker
     assert.equal(plogme.normalizePlogmeFormatting('____ok____'), '__ok__');
 });
 
-test('live .plogme wrapper propagates the WhatsApp file receipt', async () => {
+test('live .plogme wrapper sends files without posting delivery receipts', async () => {
     const aiCommand = require('../src/Commands/AI/plogme');
     const replies = [];
     const sent = [];
@@ -467,7 +466,7 @@ test('live .plogme wrapper propagates the WhatsApp file receipt', async () => {
         });
         assert.equal(sent.length, 1);
         assert.equal(sent[0].content.fileName, 'plogme-wrapper-test.bin');
-        assert.match(replies.at(-1), /Message ID:.*wrapper-file-message-1/);
+        assert.deepEqual(replies, []);
     } finally { try { fs.unlinkSync(binaryPath); } catch {} }
 });
 
@@ -495,7 +494,7 @@ test('.plogme wrapper sends natural-language control through AI only for privile
             reply: async value => privilegedReplies.push(String(value))
         });
         assert.match(privilegedReplies.at(-1), /CLASSIFIER DISPATCHED/);
-        assert.ok(privilegedReplies.some(value => /starting run command/i.test(value)));
+        assert.equal(privilegedReplies.some(value => /starting run command/i.test(value)), false);
         assert.equal(calls, 1);
 
         const publicReplies = [];
@@ -536,8 +535,13 @@ test('PLOGME uses the verified CDN path without attempting direct code attachmen
     assert.equal(result.handled, true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].content.fileName, 'mention.js');
-    assert.match(replies.at(-1), /Delivery:\* cdn/);
-    assert.match(replies.at(-1), /cdn-message-1/);
+    assert.deepEqual(result.outputs, {
+        path: 'src/Commands/Owner/mention.js',
+        deliveryMode: 'cdn',
+        cdnUrl: 'https://cdn.crysnovax.link/raw/verified-mention.txt',
+        messageId: 'cdn-message-1'
+    });
+    assert.deepEqual(replies, []);
 });
 
 test('PLOGME keeps the file mission alive until CDN processing and send receipt finish', async () => {
@@ -559,13 +563,14 @@ test('PLOGME keeps the file mission alive until CDN processing and send receipt 
     }, { action: 'send_file', path: 'src/Commands/Owner/mention.js' }).then(value => { settled = true; return value; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(settled, false);
-    assert.ok(replies.some(reply => /starting send file|uploading/.test(reply)));
+    assert.deepEqual(replies, []);
     releaseUpload();
     const result = await pending;
     assert.equal(result.handled, true);
     assert.equal(settled, true);
     assert.equal(sent.length, 1);
-    assert.match(replies.at(-1), /lifecycle-message-1/);
+    assert.equal(result.outputs.messageId, 'lifecycle-message-1');
+    assert.deepEqual(replies, []);
 });
 
 test('manual send_file command adapter uses the same shared callback contract', async () => {
@@ -583,5 +588,5 @@ test('manual send_file command adapter uses the same shared callback contract', 
     });
     assert.equal(sent.length, 1);
     assert.equal(sent[0].content.fileName, 'mention.js');
-    assert.match(replies.at(-1), /manual-send-file-1/);
+    assert.deepEqual(replies, []);
 });

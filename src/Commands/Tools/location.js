@@ -1,7 +1,7 @@
 module.exports = {
     name: 'location',
     alias: ['loc', 'locaton', 'mylocation', 'whereami'],
-    desc: 'Share your current location or find a place',
+    desc: 'Find and share a place by name or coordinates; device live GPS is unavailable',
     category: 'Tools',
     usage: '.location <place> | reply to address with .location',
 
@@ -21,10 +21,7 @@ module.exports = {
         }
 
         if (query.toLowerCase() === 'live') {
-            try {
-                await sock.sendMessage(m.chat, { location: { degreesLatitude: 6.5244, degreesLongitude: 3.3792, accuracy: 10, speed: 0, degrees: 0, sequenceNumber: 1, timeOffset: 0, comment: '♲ Live location', address: 'Lagos, Nigeria' } }, { quoted: m })
-         //       return reply('`📍 Live location sent`')
-            } catch (e) { return reply('`✘ Failed to send live location`') }
+            return reply('I can’t access your device’s live GPS from WhatsApp. Provide a place name or coordinates and I can look up and send that location.')
         }
 
         const coord = query.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/)
@@ -46,14 +43,15 @@ module.exports = {
         const addCand = (c) => { c = (c || '').trim(); if (c && !candidates.includes(c)) candidates.push(c) }
         addCand(searchQuery)
         addCand(lines[0])
-        addCand(searchQuery + ', Uyo, Akwa Ibom, Nigeria')
-        addCand(lines[0] + ', Uyo, Nigeria')
-        addCand(lines[0] + ', Akwa Ibom, Nigeria')
-        addCand(query.replace(/permanent site/i, '').trim())
-        addCand(query.replace(/obio etoi/i, '').trim())
-        addCand('University of Uyo')
-        if (searchQuery.toLowerCase().includes('akpabio')) addCand('Akpabio International Stadium Uyo')
-        if (searchQuery.toLowerCase().includes('university of uyo')) addCand('University of Uyo')
+        if (/\b(?:uyo|akwa ibom|university of uyo|uniyo|akpabio|obio etoi|permanent site)\b/i.test(searchQuery)) {
+            addCand(searchQuery + ', Uyo, Akwa Ibom, Nigeria')
+            addCand(lines[0] + ', Uyo, Nigeria')
+            addCand(lines[0] + ', Akwa Ibom, Nigeria')
+            addCand(query.replace(/permanent site/i, '').trim())
+            addCand(query.replace(/obio etoi/i, '').trim())
+        }
+        if (/\bakpabio\b/i.test(searchQuery)) addCand('Akpabio International Stadium Uyo')
+        if (/\buniversity of uyo\b/i.test(searchQuery)) addCand('University of Uyo')
 
         const searchOne = async (q) => {
             try {

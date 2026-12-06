@@ -381,6 +381,7 @@ function environmentSnapshot() {
 async function reportProgress(opts, message) {
     try {
         if (opts?.missionId) missions.addEvent(opts.missionId, 'progress', message);
+        if (opts?.silentProgress === true) return;
         if (typeof opts?.progress === 'function') return await opts.progress(String(message));
         if (typeof opts?.reply === 'function') return await opts.reply(String(message));
     } catch {}
@@ -1285,7 +1286,7 @@ async function runCommandAction(sock, m, opts, target) {
     let cfg = null;
     try { cfg = require('../../settings/config'); } catch {}
     try {
-        await cmd.execute(sock, m, {
+        const commandResult = await cmd.execute(sock, m, {
             args, reply, prefix, usedPrefix: prefix, command: String(resolvedCommandName).toLowerCase(),
             text: rest.join(' '),
             isOwner: true, isSudo: true, isDual: true,
@@ -1293,7 +1294,9 @@ async function runCommandAction(sock, m, opts, target) {
             isGroup: m.isGroup, groupMeta: null, config: cfg, getVar,
             sendMessage: opts.sendMessage,
             cdnUpload: opts.cdnUpload,
+            silentProgress: opts.silentProgress === true,
         });
+        if (['send_file', 'sendfile'].includes(String(resolvedCommandName).toLowerCase()) && commandResult?.handled) return commandResult;
         return true;
     } catch (e) {
         const crash = await recoverCommandAfterCrash(cmdName, e, opts);
@@ -1381,19 +1384,20 @@ function commandToolCatalog() {
 function resolveExplicitCommandInvocation(userText) {
     let value = String(userText || '').trim()
         .replace(/^(?:cody(?:\s+ai)?)[\s,:;.!?-]*/i, '')
+        .replace(/^no(?:[,\s]+fool)?[,\s]+/i, '')
         .replace(/^(?:(?:i said|i meant|i asked(?: you)? to|i want you to|please|kindly|can you|could you)\s+)+/i, '')
         .replace(/\s*(?:please|kindly|now|for me)[.!?]*$/i, '')
         .replace(/[.!?]+$/g, '')
         .trim();
     if (!value || /^(?:what|why|how|explain|describe|tell me|what does|how do)\b/i.test(value)) return null;
 
-    const match = value.match(/^(?:(run|execute|use|open|show|display|send|trigger|call)\s+)?(?:(?:the|a|this)\s+)?(?:command\s+)?([a-z0-9][\w-]*)(?:\s+([\s\S]+))?$/i);
+    const match = value.match(/^(?:(run|execute|use|open|show|display|send|trigger|call)\s+)?(?:(?:the|a|this)\s+)?(?:command\s+)?[/.]?([a-z0-9][\w-]*)(?:\s+([\s\S]+))?$/i);
     if (!match) return null;
     const [, verb, requestedName, rawArgs = ''] = match;
     const args = rawArgs.trim();
     // Without an explicit action verb, only a bare command name (optionally
     // followed by politeness already stripped above) counts as invocation.
-    if (!verb && args) return null;
+    if (!verb && args && !/^[/.]/.test(value)) return null;
     try {
         const { getCommand } = require('../../Plugin/crysCmd');
         const command = getCommand(requestedName);
@@ -1913,7 +1917,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "inspect/analyze this image, video, audio, or document" -> {"action":"inspect_media"}\n` +
         `- "list/scan/show files in the bot folder or panel" -> {"action":"list_files","path":"<optional relative folder>"}\n` +
         `- "read/show/open this file" -> {"action":"read_file","path":"<relative path>"}\n` +
-        `- "send/share/give my current location" or "send location here" -> {"action":"send_location"}\n` +
+        `- A named place/location (for example, "location Abia" or "/location Abia") must use the registered location command with the place text unchanged; never replace it with "live" or current location. Device GPS is unavailable, so do not claim to send the user's current location.\n` +
+        `- Only an explicit request for the user's own live/current location may use {"action":"send_location"}; this action asks for a place or coordinates instead of fabricating GPS coordinates.\n` +
         `- "send this message to <chat>" -> {"action":"send_message","jid":"<jid>","text":"<text>"}\n` +
         `- "send a poll" -> {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- "show group info/participants" -> use get_group_info or get_participants\n` +
@@ -2114,6 +2119,7 @@ async function classifyIntent(userText, messageContext = {}, chat = '', ask = as
 // Execute a classified intent. Returns { handled: true } when PLOGME dealt
 // with the message (including as a chat reply).
 async function sendFileCommandAction(sock, m, opts, intent) {
+                opts = { ...opts, silentProgress: true };
                 // "send as a js file" (no name) → newest command file just created
                 // (@crysnovax—FIX14-08-26)
                 const rawPath = String(intent.path || intent.file || intent.fileName || intent.name || '');
@@ -2176,8 +2182,11 @@ async function sendFileCommandAction(sock, m, opts, intent) {
                     return { handled: true };
                 }
                 logOp('send', `${deliveryMode} sent file ${resolved.display} (${messageId})`);
-                await opts.reply(`_*📄 File sent:*_ \`${resolved.display}\`\n*Delivery:* ${deliveryMode}${cdnUrl ? `\n*CDN URL:* ${cdnUrl}` : ''}\n_Message ID:_ ${messageId}`);
-                return { handled: true };
+                return {
+                    handled: true,
+                    verified: true,
+                    outputs: { path: resolved.display, deliveryMode, cdnUrl: cdnUrl || null, messageId }
+                };
 }
 
 function normalizeFetchedDocument(body) {
@@ -2241,6 +2250,9 @@ async function executeIntent(sock, m, opts, intent) {
         opts = { ...opts, sendMessage: opts?.sendMessage || (typeof sock?.sendMessage === 'function' ? sock.sendMessage.bind(sock) : null) };
         intent = intent && typeof intent === 'object' ? intent : {};
         const action = String(intent.action || '').toLowerCase();
+        if (['run_command', 'send_location', 'send_message', 'send_text', 'reply_to_message', 'send_file', 'send_media', 'make_poll'].includes(action)) {
+            opts.silentProgress = true;
+        }
         agentRuntime.assertNotCancelled(opts);
         const authorization = agentRuntime.authorizeTool(action, {
             sender: m?.sender || m?.key?.participant || opts.sender,
@@ -2411,9 +2423,9 @@ async function executeIntent(sock, m, opts, intent) {
             case 'run_command': {
                 const target = String(intent.command || '').trim() + (intent.args ? ' ' + String(intent.args).trim() : '');
                 const result = await runCommandAction(sock, m, opts, target);
-                if (result !== true) await opts.reply(result);
+                if (result !== true && !result?.handled) await opts.reply(result);
                 logOp('run', `ran command: ${String(intent.command || '').slice(0, 60)}`);
-                const verified = result === true;
+                const verified = result === true || result?.verified === true;
                 if (verified) clearPendingClarification(m?.chat || opts.chat);
                 return {
                     handled: true,
@@ -2422,7 +2434,8 @@ async function executeIntent(sock, m, opts, intent) {
                         tool: String(intent.command || '').toLowerCase(),
                         args: intent.args || '',
                         ok: verified,
-                        error: verified ? null : String(result || 'Command failed')
+                        error: verified ? null : String(result?.error || result || 'Command failed'),
+                        ...(result?.outputs ? { outputs: result.outputs } : {})
                     }
                 };
             }
@@ -3061,9 +3074,9 @@ async function executeIntent(sock, m, opts, intent) {
             }
 
             case 'send_location': {
-                const result = await runCommandAction(sock, m, opts, 'location live');
-                if (result !== true) await opts.reply(result);
-                return { handled: true, verified: result === true };
+                const message = 'I can’t access your device’s live GPS from WhatsApp. Give me a place name or coordinates and I can look up and send that location.';
+                await opts.reply(message);
+                return { handled: true, verified: false, needsInput: true, error: 'Device live location is unavailable' };
             }
 
             case 'send_text':
@@ -3084,11 +3097,10 @@ async function executeIntent(sock, m, opts, intent) {
                 if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
                 const sendKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
                 const claim = agentRuntime.claimIdempotency(sendKey, JSON.stringify({ jid, message }));
-                if (!claim.fresh) { await opts.reply(`_*↩️ Duplicate send suppressed*_\n*Message ID:* ${claim.result?.messageId || 'already delivered'}`); return { handled: true, verified: true, duplicate: true, result: claim.result }; }
+                if (!claim.fresh) return { handled: true, verified: true, duplicate: true, outputs: claim.result, result: claim.result };
                 const sent = await sender(jid, { text: message }, action === 'reply_to_message' ? { quoted: m } : undefined);
                 const delivery = { messageId: sent?.key?.id || null, jid };
                 agentRuntime.completeIdempotency(sendKey, delivery);
-                await opts.reply(`_*✅ Message sent to*_ ${jid}${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
                 return { handled: true, verified: Boolean(sent), outputs: delivery };
             }
 
@@ -3109,11 +3121,11 @@ async function executeIntent(sock, m, opts, intent) {
                 const poll = { name: question, values: options, selectableCount: Number(intent.selectableCount || 1) };
                 const pollKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
                 const claim = agentRuntime.claimIdempotency(pollKey, JSON.stringify({ jid, poll }));
-                if (!claim.fresh) { await opts.reply('_*↩️ Duplicate poll suppressed*_'); return { handled: true, verified: true, duplicate: true }; }
+                if (!claim.fresh) return { handled: true, verified: true, duplicate: true, outputs: claim.result, result: claim.result };
                 const sent = await sender(jid, { poll });
-                agentRuntime.completeIdempotency(pollKey, { messageId: sent?.key?.id || null, jid });
-                await opts.reply(`_*✅ Poll sent*_${sent?.key?.id ? `\n*Message ID:* ${sent.key.id}` : ''}`);
-                return { handled: true, verified: Boolean(sent), outputs: { messageId: sent?.key?.id || null, jid } };
+                const delivery = { messageId: sent?.key?.id || null, jid };
+                agentRuntime.completeIdempotency(pollKey, delivery);
+                return { handled: true, verified: Boolean(sent), outputs: delivery };
             }
 
             case 'remember_fact': {
@@ -3294,7 +3306,7 @@ async function executeIntent(sock, m, opts, intent) {
                 if (typeof sender !== 'function' || !media) { await opts.reply('_✘ Media sender or media payload is unavailable_'); return { handled: true, verified: false }; }
                 const sent = await sender(String(intent.jid || intent.to || m.chat), { ...media, caption: intent.caption || undefined }, { quoted: m });
                 const result = { ok: Boolean(sent), messageId: sent?.key?.id || null };
-                await opts.reply(result.ok ? `_*✅ Media sent*_${result.messageId ? `\n*Message ID:* ${result.messageId}` : ''}` : '_✘ Media send returned no delivery key_');
+                if (!result.ok) await opts.reply('_✘ Media send returned no delivery key_');
                 return { handled: true, verified: result.ok, outputs: result };
             }
 
@@ -3400,6 +3412,7 @@ async function executeIntent(sock, m, opts, intent) {
             case 'send_file': {
                 const target = String(intent.path || intent.file || intent.fileName || intent.name || '').trim();
                 const result = await runCommandAction(sock, m, opts, `send_file ${target}`.trim());
+                if (result?.handled) return result;
                 if (result !== true) await opts.reply(result);
                 return { handled: true };
             }

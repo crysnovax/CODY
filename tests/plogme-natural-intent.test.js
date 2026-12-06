@@ -106,6 +106,32 @@ test('direct menu requests resolve to the registered command without asking the 
     assert.equal(replies.some(text => /invented menu/i.test(text)), false);
 });
 
+test('slash-prefixed place commands route deterministically and preserve the place argument', async () => {
+    const command = require('../src/Plugin/crysCmd').getCommand('location');
+    const original = command.execute;
+    const calls = [];
+    const replies = [];
+    command.execute = async (_sock, _message, { args }) => calls.push([...args]);
+    try {
+        for (const request of ['/location Abia', 'run /location Abia', 'No fool run /location Abia']) {
+            const intent = await plogme.classifyIntent(request, {}, '', async () => {
+                assert.fail('Explicit location command should not require model classification');
+            });
+            assert.deepEqual(intent, { action: 'run_command', command: 'location', args: 'Abia' });
+            const result = await plogme.executeIntent({}, { chat: 'location-route@s.whatsapp.net' }, {
+                authorized: true,
+                userRequest: request,
+                reply: async text => replies.push(String(text))
+            }, intent);
+            assert.equal(result.verified, true);
+        }
+    } finally {
+        command.execute = original;
+    }
+    assert.deepEqual(calls, [['Abia'], ['Abia'], ['Abia']]);
+    assert.deepEqual(replies, []);
+});
+
 test('menu explanations remain classifier questions rather than command invocations', async () => {
     let modelCalls = 0;
     const intent = await plogme.classifyIntent('Cody, what does the menu command show?', {}, '', async () => {
@@ -125,27 +151,33 @@ test('classifier converts a misclassified location message into a dedicated loca
     assert.deepEqual(intent, { action: 'send_location' });
 });
 
-test('send_location executes the location command in the current chat', async () => {
-    const command = require('../src/Plugin/crysCmd').getCommand('location');
-    const original = command.execute;
+test('send_location never claims or sends fabricated device-current coordinates', async () => {
+    const replies = [];
     const sent = [];
-    command.execute = async (sock, message) => {
-        sent.push([message.chat, { location: { degreesLatitude: 6.5, degreesLongitude: 3.4 } }]);
-        await sock.sendMessage(message.chat, sent.at(-1)[1]);
-    };
-    try {
-        const result = await plogme.executeIntent({ sendMessage: async (...args) => sent.push(args) }, {
-            chat: '12036301234567890@g.us', isGroup: true
-        }, {
-            userRequest: 'Okay start by sending location',
-            reply: async () => {}
-        }, { action: 'send_location' });
-        assert.equal(result.verified, true);
-        assert.equal(sent[0][0], '12036301234567890@g.us');
-        assert.deepEqual(sent[1][1], { location: { degreesLatitude: 6.5, degreesLongitude: 3.4 } });
-    } finally {
-        command.execute = original;
-    }
+    const result = await plogme.executeIntent({ sendMessage: async (...args) => sent.push(args) }, {
+        chat: '12036301234567890@g.us', isGroup: true
+    }, {
+        userRequest: 'send my current location',
+        reply: async text => replies.push(String(text))
+    }, { action: 'send_location' });
+    assert.equal(result.verified, false);
+    assert.equal(result.needsInput, true);
+    assert.deepEqual(sent, []);
+    assert.match(replies.join('\n'), /can’t access your device’s live GPS/i);
+});
+
+test('registered `.location live` explains GPS limits without sending fixed coordinates', async () => {
+    const location = require('../src/Commands/Tools/location');
+    const sent = [];
+    const replies = [];
+    await location.execute({ sendMessage: async (...args) => sent.push(args) }, {
+        chat: 'live-location-test@s.whatsapp.net'
+    }, {
+        args: ['live'],
+        reply: async text => replies.push(String(text))
+    });
+    assert.deepEqual(sent, []);
+    assert.match(replies.join('\n'), /can’t access your device’s live GPS/i);
 });
 
 test('generic text sends ignore an unrequested @lid destination', async () => {
@@ -153,6 +185,7 @@ test('generic text sends ignore an unrequested @lid destination', async () => {
     const result = await plogme.executeIntent({
         sendMessage: async (...args) => { sent.push(args); return { key: { id: 'msg-1' } }; }
     }, { chat: '12036301234567890@g.us' }, {
+        idempotencyKey: `generic-send-${Date.now()}`,
         userRequest: 'send this update here',
         reply: async () => {}
     }, {
@@ -166,12 +199,14 @@ test('generic text sends ignore an unrequested @lid destination', async () => {
 
 test('direct text sends preserve the supplied payload exactly', async () => {
     const sent = [];
+    const replies = [];
     const exactPayload = '\n  exact template payload\nwith original spacing  \n';
     const result = await plogme.executeIntent({
         sendMessage: async (...args) => { sent.push(args); return { key: { id: 'msg-exact-payload' } }; }
     }, { chat: 'exact-payload@s.whatsapp.net' }, {
+        idempotencyKey: `exact-send-${Date.now()}`,
         userRequest: 'send this exact payload unchanged',
-        reply: async () => {}
+        reply: async text => replies.push(String(text))
     }, {
         action: 'send_message',
         text: exactPayload
@@ -179,6 +214,32 @@ test('direct text sends preserve the supplied payload exactly', async () => {
 
     assert.equal(result.verified, true);
     assert.equal(sent[0][1].text, exactPayload);
+    assert.deepEqual(result.outputs, { messageId: 'msg-exact-payload', jid: 'exact-payload@s.whatsapp.net' });
+    assert.deepEqual(replies, []);
+});
+
+test('successful and duplicate message sends keep delivery receipts internal', async () => {
+    const replies = [];
+    const sent = [];
+    const chat = `silent-send-${Date.now()}@s.whatsapp.net`;
+    const opts = {
+        authorized: true,
+        userRequest: 'send silent delivery regression payload',
+        reply: async text => replies.push(String(text))
+    };
+    const intent = { action: 'send_message', text: 'exact ready-made payload' };
+    const sock = { sendMessage: async (...args) => { sent.push(args); return { key: { id: 'internal-only-message-id' } }; } };
+
+    const first = await plogme.executeIntent(sock, { chat, sender: chat }, opts, intent);
+    const duplicate = await plogme.executeIntent(sock, { chat, sender: chat }, opts, intent);
+
+    assert.equal(first.verified, true);
+    assert.deepEqual(first.outputs, { messageId: 'internal-only-message-id', jid: chat });
+    assert.equal(duplicate.duplicate, true);
+    assert.deepEqual(duplicate.outputs, first.outputs);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][1].text, 'exact ready-made payload');
+    assert.deepEqual(replies, []);
 });
 
 test('ambiguous requests can return clarification without executing a command', async () => {
