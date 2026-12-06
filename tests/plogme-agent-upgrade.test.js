@@ -590,3 +590,17 @@ test('manual send_file command adapter uses the same shared callback contract', 
     assert.equal(sent[0].content.fileName, 'mention.js');
     assert.deepEqual(replies, []);
 });
+
+test('PLOGME poll delivery keeps the message ID internal and sends no text receipt', async () => {
+    const replies = [];
+    const sent = [];
+    const result = await plogme.executeIntent({
+        sendMessage: async (jid, payload) => { sent.push({ jid, payload }); return { key: { id: 'internal-poll-message-id' } }; }
+    }, { chat: `silent-poll-${process.pid}@g.us` }, {
+        reply: async text => replies.push(String(text))
+    }, { action: 'make_poll', question: 'Who will win?', options: ['Cody', 'Plogme'] });
+    assert.equal(result.handled, true);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(replies, []);
+    assert.equal(result.outputs.messageId, 'internal-poll-message-id');
+});

@@ -270,3 +270,75 @@ test('unauthorized addressed messages stay silent while still being observed', a
     assert.equal(plogme.getRecentMessages(contextChat).length, 1);
     plogme.clearRecentMessages(contextChat);
 });
+
+test('classifier chat actions persist the user turn, quoted context, and assistant reply', async () => {
+    const contextChat = `plogme-classifier-memory-${process.pid}@g.us`;
+    plogme.clearMemory(contextChat);
+    const replies = [];
+    const result = await plogme.executeIntent({}, {
+        chat: contextChat,
+        sender: 'owner@s.whatsapp.net',
+        key: { id: 'classifier-memory-msg-1' }
+    }, {
+        userRequest: 'Wrong',
+        sender: 'owner@s.whatsapp.net',
+        messageContext: { quoted: { sender: 'cody@s.whatsapp.net', type: 'conversation', text: 'Poll created successfully.' } },
+        reply: async value => replies.push(String(value))
+    }, { action: 'chat', reply: 'I see—the confirmation was incorrect. What should I change?' });
+    assert.equal(result.handled, true);
+    assert.deepEqual(replies, ['I see—the confirmation was incorrect. What should I change?']);
+    const memory = plogme.getMemory(contextChat);
+    assert.equal(memory.at(-2).content, 'Wrong');
+    assert.equal(memory.at(-2).messageId, 'classifier-memory-msg-1');
+    assert.equal(memory.at(-2).quoted.text, 'Poll created successfully.');
+    assert.equal(memory.at(-1).content, replies[0]);
+    assert.match(plogme.buildClassifierPrompt('What was wrong?', {}, contextChat), /Poll created successfully/);
+    plogme.clearMemory(contextChat);
+});
+
+test('raw WhatsApp quote envelopes preserve poll question/options for short corrections', () => {
+    const message = {
+        sender: 'owner@s.whatsapp.net',
+        message: { extendedTextMessage: {
+            text: 'Wrong',
+            contextInfo: {
+                stanzaId: 'quoted-poll-1',
+                participant: 'cody@s.whatsapp.net',
+                quotedMessage: { pollCreationMessageV3: {
+                    name: 'Who will win?',
+                    options: [{ optionName: 'Cody' }, { optionName: 'Plogme' }]
+                } }
+            }
+        } }
+    };
+    const context = plogme.buildMessageContext(message);
+    assert.equal(context.quoted.sender, 'cody@s.whatsapp.net');
+    assert.match(context.quoted.text, /Who will win\?/);
+    assert.match(context.quoted.text, /Cody \| Plogme/);
+    const prompt = plogme.buildClassifierPrompt('Wrong', context);
+    assert.match(prompt, /Who will win\?/);
+    assert.match(prompt, /Cody \| Plogme/);
+    assert.match(plogme.formatMessageContext(context), /Quoted\/replied message/);
+});
+
+test('classifier prompt receives long-term continuity from the same chat', () => {
+    const contextChat = `plogme-long-summary-${process.pid}@g.us`;
+    plogme.clearMemory(contextChat);
+    for (let i = 0; i < 60; i++) plogme.addToMemory(contextChat, 'user', `turn ${i} about project launch`, { messageId: `summary-${i}` });
+    const summary = plogme.getMemoryMeta(contextChat).summary;
+    assert.ok(summary);
+    assert.match(plogme.buildClassifierPrompt('continue', {}, contextChat), /Long-term continuity/);
+    assert.match(plogme.buildClassifierPrompt('continue', {}, contextChat), /turn 0 about project launch/);
+    plogme.clearMemory(contextChat);
+});
+
+test('raw-envelope quote from Cody counts as an addressed reply', () => {
+    const sock = { user: { id: 'cody@s.whatsapp.net' } };
+    const message = {
+        message: { extendedTextMessage: { text: 'Wrong', contextInfo: {
+            stanzaId: 'cody-poll-1', participant: 'cody@s.whatsapp.net',
+            quotedMessage: { conversation: 'Poll created successfully.' }
+        } } }
+    };
+    assert.equal(plogme.isAddressed(sock, message), true);
+});
