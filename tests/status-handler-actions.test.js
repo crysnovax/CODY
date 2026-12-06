@@ -265,6 +265,36 @@ test('incomplete status keys are skipped until an enriched update resolves the a
     assert.deepEqual(calls.statusLikes, [[enriched, '💚']]);
 });
 
+test('sparse view-once media does not consume ASS before the enriched update', async () => {
+    writeJson('autosavestatus.json', { enabled: true, mode: 'chat', target: 'archive@g.us' });
+    writeJson('autocommentstatus.json', { enabled: false });
+    statusFlags = { AUTO_STATUS_VIEW: true, AUTO_STATUS_LIKE: true };
+    const { calls } = makeSocket();
+    const sparse = statusMessage('sparse-media-1', {
+        imageMessage: { viewOnce: true }
+    }, { participant: '15550004444@lid' });
+    const enriched = statusMessage('sparse-media-1', {
+        imageMessage: {
+            viewOnce: true,
+            url: 'https://mmg.whatsapp.net/status-media'
+        }
+    }, { participant: '15550004444@lid' });
+
+    await dispatchWithoutReactionDelay(calls.subscription.listener, {
+        message: sparse, authorJid: '15550004444@lid', kind: 'status'
+    });
+    assert.equal(calls.downloads.length, 0);
+
+    await dispatchWithoutReactionDelay(calls.subscription.listener, {
+        message: enriched, authorJid: '15550004444@lid', kind: 'status'
+    });
+
+    assert.deepEqual(calls.views, [sparse]);
+    assert.deepEqual(calls.statusLikes, [[sparse, '💚']]);
+    assert.deepEqual(calls.downloads, [[enriched, 'buffer']]);
+    assert.equal(calls.messages.filter(([jid]) => jid === 'archive@g.us').length, 1);
+});
+
 test('ASS auto-save uses downloadStatus and forwards media to its configured archive target', async () => {
     writeJson('autosavestatus.json', { enabled: true, mode: 'chat', target: 'archive@g.us' });
     writeJson('autocommentstatus.json', { enabled: false });

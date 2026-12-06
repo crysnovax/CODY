@@ -15,6 +15,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { installRichTableRelay } = require('../../src/Plugin/richRelay');
 const { installSendWatchdog } = require('../../src/Plugin/sendWatchdog')
+const { installSocketHealth } = require('../../src/Plugin/socketHealth')
 const { installCodyVoipLifecycle } = require('../voip/cody-voip');
 
 const SESSION_PATH = path.resolve(process.env.SESSION_PATH || './sessions');
@@ -206,7 +207,14 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
         logger: pino({ level: 'silent' }),
         printQRInTerminal: !hasLocalSession(),
         auth: state,
-        browser: Browsers.macOS('Chrome'),
+        // Pair as an Android companion, not a web-class one. WhatsApp now fans
+        // view-once out to web-class sessions as `view_once_unavailable_fanout`:
+        // the stanza arrives with no mediaKey, so neither a quote, the Store nor
+        // a placeholder resend can decrypt it. Android-class pairing still gets
+        // the real `viewOnceMessageV2` with its media key. The device class is
+        // fixed at pairing time, so this only takes effect after the old session
+        // is removed and the account is paired again with a fresh QR/pair code.
+        browser: Browsers.android('13'),
         generateHighQualityLinkPreview: true,
         syncFullHistory: false,
         markOnlineOnConnect: true,
@@ -231,6 +239,7 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
 
     installRichTableRelay(sock);
     installSendWatchdog(sock)
+    installSocketHealth(sock)
     installCodyVoipLifecycle(sock);
 
     return { sock, saveCreds, state };

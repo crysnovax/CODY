@@ -19,7 +19,7 @@ const { formatCommandPrefixes, formatCommandContent, hasRegisteredCommandPrefix 
 const { normalizePoolcardButtonMessage } = require('./src/Plugin/poolcardButtonRouter');
 const { extractEditedMessage, mergeEditAuthorKey, normalizeEditUpdate, normalizeEditUpdates: normalizePlogmeEditUpdates } = require('./src/Plugin/editEvent');
 const { decryptSecretEdit, findSecretEncrypted } = require('./src/Plugin/editDecrypt');
-const { storeBestMessage } = require('./src/Plugin/messageCache');
+const { bindMessageCache, storeBestMessage } = require('./src/Plugin/messageCache');
 const { prepareReplyPresence, clearReplyPresence } = require('./library/reply-presence');
 
 // Polyfill: sock.sendRichText was added as an alias for sock.sendMessage
@@ -160,25 +160,32 @@ module.exports = function setupMessageHandler(sock, customStore, handleMessage, 
         const moderated = await smsg(sock, editedEnvelope, customStore);
         if (!moderated) return null;
         const chat = moderated.chat || editedEnvelope.key?.remoteJid;
-        if (!chat || !require('./src/Plugin/moderationControl').isModerationEnabled(chat)) return moderated;
-        // Match the normal-message order: AntiVV gets first refusal. AutoVV
-        // only runs when AntiVV did not consume/delete the view-once message.
-        let antiVVHandled = false;
-        try {
-            antiVVHandled = await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(
-                sock, moderated, editedEnvelope
-            ) || false;
-        } catch (err) {
-            console.error('[ANTIVV EDIT ERROR]', err?.message || err);
-        }
-        if (!antiVVHandled) {
+        if (!chat) return moderated;
+        if (!require('./src/Plugin/moderationControl').isModerationEnabled(chat)) {
             try {
                 await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(
-                    sock, moderated, editedEnvelope
+                    sock, moderated, editedEnvelope, customStore
                 );
             } catch (err) {
                 console.error('[AUTOVV EDIT ERROR]', err?.message || err);
             }
+            return moderated;
+        }
+        // AntiVV still evaluates the original edit first. AutoVV runs afterward
+        // regardless, using the Store so a delete cannot discard the media copy.
+        try {
+            await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(
+                sock, moderated, editedEnvelope
+            );
+        } catch (err) {
+            console.error('[ANTIVV EDIT ERROR]', err?.message || err);
+        }
+        try {
+            await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(
+                sock, moderated, editedEnvelope, customStore
+            );
+        } catch (err) {
+            console.error('[AUTOVV EDIT ERROR]', err?.message || err);
         }
         for (const [moduleName, handlerName] of editAntiHandlers) {
             try {
@@ -207,7 +214,8 @@ const originalSend = sock.sendMessage.bind(sock);
 const traceOutboundSends = process.env.CODY_TRACE_WA_SENDS === '1';
 attachOutboundAckTrace(sock, { enabled: traceOutboundSends });
 const submitOutbound = async (jid, content, options) => {
-    const shouldShowPresence = jid !== 'status@broadcast';
+    const presenceEnabled = getVar('CODY_PRESENCE_INDICATOR', true) !== false;
+    const shouldShowPresence = presenceEnabled && jid !== 'status@broadcast';
     if (shouldShowPresence) {
         await prepareReplyPresence(sock, jid, content);
     }
@@ -373,6 +381,12 @@ setupPromotionGuard(sock);
     });
 
     try {
+        bindMessageCache(customStore, sock.ev);
+    } catch (err) {
+        console.error('[MESSAGE CACHE BIND ERROR]', err?.message || err);
+    }
+
+    try {
         const vv = require('./src/Commands/Converter/view-once.js');
         if (vv?.setup) vv.setup(sock, customStore);
     } catch {}
@@ -409,12 +423,6 @@ setupPromotionGuard(sock);
                     // routable message. A batch can contain a view-once
                     // message that is not the command selected below, and
                     // quoted recovery still needs that original WebMessageInfo.
-                    if (incoming?.key?.remoteJid && incoming?.key?.id && customStore?.messages?.set) {
-                        // A later opened-view-once update can replace the rich
-                        // media payload with a sparse `{ viewOnce: true }`
-                        // placeholder. Keep the richer envelope for quoted recovery.
-                        storeBestMessage(customStore, incoming);
-                    }
                     if (incoming?.key?.remoteJid && incoming?.key?.id
                         && !extractEditedMessage(incoming?.message)
                         && !findSecretEncrypted(incoming?.message)) {
@@ -428,6 +436,20 @@ setupPromotionGuard(sock);
                     // to delete and mention the actual culprit.
                     if (!extractEditedMessage(incoming?.message) && !findSecretEncrypted(incoming?.message)) {
                         require('./library/quoted.js').cacheMessage?.(incoming);
+                    }
+                    // A view-once stub carries no content at all: WhatsApp's
+                    // view_once fanout never delivers the media to linked
+                    // devices, so neither the Store nor a later quote has a
+                    // media key. Ask the phone for the real stanza now, while
+                    // it is online; the answer lands as a normal upsert and
+                    // AutoVV/.vv can then use the stored original.
+                    if (incoming?.key?.isViewOnce && !incoming?.message) {
+                        try {
+                            require('./src/Commands/Converter/view-once.js')
+                                .requestEarlyViewOnceResend?.(sock, incoming);
+                        } catch (err) {
+                            console.error('[VV EARLY RESEND ERROR]', err?.message || err);
+                        }
                     }
                 } catch (err) {
                     console.error('[DELETED MESSAGE CACHE ERROR]', err?.message || err);
@@ -770,15 +792,6 @@ try {
             try { await require('./src/Commands/Admin/antigroupstatus.js').handleAntiGroupStatus?.(sock, m, mek); } catch (err) { console.error('[ANTIGROUPSTATUS ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antibug.js').handleAntiBug?.(sock, m, mek); } catch (err) { console.error('[ANTIBUG ERROR]', err?.stack || err?.message || String(err)); }
             try { await require('./src/Commands/Admin/antibot.js').handleAntiBot?.(sock, m, mek); } catch (err) { console.error('[ANTIBOT ERROR]', err?.stack || err?.message || String(err)); }
-            // AntiVV must get the original envelope first. AutoVV may delete
-            // the group message while forwarding it, which can make AntiVV's
-            // later delete fail and suppress its configured warning/action.
-            // Only let AutoVV handle the message when AntiVV did not consume it.
-            let antiVVHandled = false;
-            try { antiVVHandled = await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek) || false; } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
-            if (!antiVVHandled) {
-                try { await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(sock, m, mek); } catch (err) { console.error('[AUTOVV ERROR]', err.message); }
-            }
             try { await require('./src/Commands/Admin/antiimage.js').handleAntiImage?.(sock, m, mek); } catch (err) { console.error('[ANTIIMAGE ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antivideo.js').handleAntiVideo?.(sock, m, mek); } catch (err) { console.error('[ANTIVIDEO ERROR]', err.message); }
             try { await require('./src/Commands/Admin/antiaudio.js').handleAntiAudio?.(sock, m, mek); } catch (err) { console.error('[ANTIAUDIO ERROR]', err.message); }
@@ -800,6 +813,13 @@ try {
             } catch {}
 
             }
+            // AntiVV deletes view-once messages in groups when enabled, independent
+            // of /antis, so every view-once is removed even with moderation off.
+            try { await require('./src/Commands/Admin/antivv.js').handleAntiVV?.(sock, m, mek); } catch (err) { console.error('[ANTIVV ERROR]', err.message); }
+            // AutoVV is enabled by default and is independent of /antis group
+            // moderation settings. A group can explicitly opt out with
+            // `.autovv off`; the active Store is passed for sparse view-once payloads.
+            try { await require('./src/Commands/Converter/view-once.js').handleAutoVV?.(sock, m, mek, customStore); } catch (err) { console.error('[AUTOVV ERROR]', err.message); }
             // ── DND — delete + reply when the bot is tagged (@crysnovax—FIX06-08-26) ──
             try {
                 const mention = require('./src/Commands/Owner/mention.js');
@@ -926,22 +946,6 @@ try {
                 }
             } catch {}
 
-            // ── PLOGME: block toggled-off commands BEFORE the router runs ─���
-            // PLOGME's own names are NEVER blocked here — ".plogme on/off"
-            // must always reach the plogme handler, otherwise the toggle
-            // dead-locks and every ".plogme ..." spams the block notice.
-            try {
-                const prefixCheck = getVar('PREFIX', '.');
-                const bodyCheck = (mek.message?.conversation || mek.message?.extendedTextMessage?.text || '').trim();
-                if (bodyCheck.startsWith(prefixCheck)) {
-                    const cmdName = bodyCheck.slice(prefixCheck.length).trim().split(/\s+/)[0].toLowerCase();
-                    if (cmdName && !['plogme', 'plg', 'plog'].includes(cmdName) && plogmeCmd.isCommandToggled(cmdName)) {
-                        await sock.sendMessage(m.chat, { text: `_*⛔ .${cmdName} is toggled OFF by plogme*_` }, { quoted: m });
-                        return;
-                    }
-                }
-            } catch {}
-
             try { await require('./src/Commands/Converter/vvcmd.js').handleVVReply?.(sock, m); } catch (err) { console.error('[VV ERROR]', err.message); }
 
             const routedBody = m.text || m.body || '';
@@ -950,8 +954,6 @@ try {
             if (isCommandCandidate) console.log('[MSG PIPE] command router start');
             await handleMessage(sock, m, customStore);
             if (isCommandCandidate) console.log('[MSG PIPE] command router complete');
-
-            if (m.__privilegedMentionSuppressed) return;
 
             // --- plogme hook (dedupe + short-circuit) — runs BEFORE the old
             //     chatbot brain so plogme takes priority when it handles ---

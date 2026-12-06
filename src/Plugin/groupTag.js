@@ -1,12 +1,16 @@
 'use strict';
 
-function canTag({ config, getVar, isAdmin, isOwner, isSudo, isDual } = {}) {
-    const configuredMode = config?.status?.public ?? getVar?.('PUBLIC_MODE', true);
-    const mode = String(configuredMode ?? true).trim().toLowerCase();
-    const isPublic = configuredMode === true || mode === 'true' || mode === 'public' || mode === '1';
+function roleEnabled(value) {
+    if (value === true) return true;
+    if (typeof value !== 'string') return false;
+    return ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
+}
 
-    if (isPublic) return true;
-    return Boolean(isAdmin || isOwner || isSudo || isDual);
+function canTag({ isAdmin, isGroupAdmin, isOwner, isSudo, isDual } = {}) {
+    // Mentioning every participant is an administrative action. Bot public
+    // mode controls whether ordinary commands are available; it must not turn
+    // this high-noise group action into a member-level command.
+    return [isAdmin, isGroupAdmin, isOwner, isSudo, isDual].some(roleEnabled);
 }
 
 function quotedText(m) {

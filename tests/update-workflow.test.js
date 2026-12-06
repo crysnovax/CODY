@@ -89,11 +89,16 @@ test('update pins and reports the exact CODY main commit; checkup compares CODY 
             'https://api.github.com/repos/crysnovax/CODY/commits/main',
             `https://github.com/crysnovax/CODY/archive/${sha}.zip`
         ]);
+        assert.match(messages[0].text, /^\*CODY AI ⚉ • Online\*/);
+        assert.match(messages[0].text, /\[▓░{9}\] 10%\n♲ Updating\.\.\./);
+        const progressEdits = messages.filter(payload => payload.edit);
+        assert.deepEqual(progressEdits.map(payload => Number(payload.text.match(/\] (\d+)%/)?.[1])), [30, 60, 90, 100]);
         assert.equal(fs.readFileSync(path.join(root, 'src', 'Commands', 'Search', 'shazam.js'), 'utf8'), 'version from pinned commit');
         assert.equal(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'keep=true\n');
         assert.equal(fs.readFileSync(path.join(root, 'database', 'state.json'), 'utf8'), '{"keep":true}');
 
-        const finalEdit = messages.filter(payload => payload.edit).at(-1);
+        const finalEdit = progressEdits.at(-1);
+        assert.match(finalEdit.text, /Done —/);
         assert.match(finalEdit.text, /Update applied/);
         assert.ok(finalEdit.text.includes(sha.slice(0, 12)));
         assert.ok(finalEdit.text.includes('Fix Shazam signature'));

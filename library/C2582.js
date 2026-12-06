@@ -42,6 +42,10 @@ function resolveOwnerJid({ envOwner = process.env.OWNER_NUMBER, runtimeOwner = g
 
 // ── Send Connected Message to Owner (with Group Button) ──
 const sendConnectedMessage = async (sock, config, port, options = {}) => {
+    if (getVar('STARTUPMSG', true) === false) {
+        console.log('[Connected msg skipped] Startup message is disabled via .startupmsg off.');
+        return false;
+    }
     const ownerJid = resolveOwnerJid(options);
     if (!ownerJid) {
         console.warn('[Connected msg skipped] OWNER_NUMBER is missing or invalid; no recipient used.');

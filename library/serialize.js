@@ -9,7 +9,7 @@ const {
 } = require("plogme")
 
 const { unwrap: unwrapViewOnceContainer } = require('../src/Plugin/viewOnce');
-const { mediaPayloadScore, unwrapStoredMessage } = require('../src/Plugin/messageCache');
+const { recoverMessageByKey } = require('../src/Plugin/messageRecovery');
 const smsg = async (sock, m, store) => {
     if (!m) return m
     
@@ -103,37 +103,15 @@ const smsg = async (sock, m, store) => {
                 if (!m.quoted.id) return false
                 const activeStore = store || global.__codyMessageStore
                 const quotedChat = m.quoted.chat || m.chat
-                const candidates = []
-                if (typeof activeStore?.loadMessage === 'function') {
-                    try {
-                        candidates.push(await activeStore.loadMessage(quotedChat, m.quoted.id, sock))
-                    } catch {}
-                }
-                if (typeof activeStore?.messages?.get === 'function') {
-                    try {
-                        candidates.push(activeStore.messages.get(`${quotedChat}:${m.quoted.id}`))
-                    } catch {}
-                }
-                if (typeof sock?.loadMessage === 'function') {
-                    try {
-                        candidates.push(await sock.loadMessage(quotedChat, m.quoted.id))
-                    } catch {}
-                }
-
                 // WhatsApp may now include only `{ viewOnce: true }` in a
-                // quote. Prefer whichever source retained the actual media
-                // keys instead of accepting the first valid-but-stripped copy.
-                let q = null
-                let bestScore = -1
-                for (const candidate of candidates) {
-                    const envelope = unwrapStoredMessage(candidate)
-                    if (!envelope?.key || !envelope?.message) continue
-                    const score = mediaPayloadScore(envelope)
-                    if (score > bestScore) {
-                        q = envelope
-                        bestScore = score
-                    }
-                }
+                // quote. Recover the original WebMessageInfo, including when
+                // a store normalized the chat JID or wrapped its record.
+                const q = await recoverMessageByKey({
+                    store: activeStore,
+                    sock,
+                    remoteJids: [quotedChat, m.chat, contextInfo?.remoteJid],
+                    id: m.quoted.id,
+                })
                 if (!q) return false
                 return smsg(sock, q, activeStore)
             }

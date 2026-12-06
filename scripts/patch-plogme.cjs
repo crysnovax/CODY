@@ -46,6 +46,18 @@ const patches = [
     file: 'lib/Utils/rich-message-utils.js',
     from: "            language ||= 'javascript';\n            submessages.push({\n                messageType: RichSubMessageType.CODE,\n                codeMetadata: {\n                    codeLanguage: language,\n                    codeBlocks: tokenizeCode(code, language)",
     to: "            const codeLanguage = language || 'javascript';\n            submessages.push({\n                messageType: RichSubMessageType.CODE,\n                codeMetadata: {\n                    codeLanguage,\n                    codeBlocks: tokenizeCode(code, codeLanguage)"
+  },
+  {
+    id: 'allow-own-status-actions',
+    file: 'lib/Socket/status-actions.js',
+    from: "        if (await isOwnStatusAuthor(authorJid)) {\n            throw new Boom('Status actions require a status sent by another account', { statusCode: 400 });\n        }\n",
+    to: "        // CODY intentionally permits viewing/liking the connected account's own status.\n"
+  },
+  {
+    id: 'status-author-jid-fields',
+    file: 'lib/Socket/status-actions.js',
+    from: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.remoteJidAlt, key?.remoteJid, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.remoteJidAlt, status?.sender, status?.from];\n",
+    to: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.sender, key?.from, status?.sender, status?.from];\n"
   }
 ];
 

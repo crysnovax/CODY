@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { participantJids } = require('../../Plugin/identityUtils');
+const { participantJids, identityVariants } = require('../../Plugin/identityUtils');
 
 /* ================= DATABASE ================= */
 
@@ -28,6 +28,14 @@ return {};
 
 const saveMutedDb = data => {
 fs.writeFileSync(MUTE_FILE,JSON.stringify(data,null,2));
+};
+
+const findMuteKey = async (sock, records, candidates) => {
+const wanted = new Set();
+for(const candidate of candidates.filter(Boolean)){
+for(const variant of await identityVariants(sock,candidate)) wanted.add(String(variant).toLowerCase());
+}
+return Object.keys(records||{}).find(key=>wanted.has(String(key).toLowerCase()))||null;
 };
 
 /* ================= TIME ================= */
@@ -91,7 +99,7 @@ alias:['silence','shutup','unmuteuser',],
 category:'Group',
 desc:'Mute system',
 
-execute: async(sock,m,{args,prefix,reply,isGroup,isAdmin,isBotAdmin,sender,mentionedJid})=>{
+execute: async(sock,m,{args,prefix,command,reply,isGroup,isAdmin,isBotAdmin,sender,mentionedJid})=>{
 
 if(!isGroup)
 return reply('✘ _*This command works only in groups*_');
@@ -104,8 +112,9 @@ db[chatId]={};
 
 /* ================= COMMAND TYPE ================= */
 
-const textLower=(m.text||'').toLowerCase();
-const isUnmute=textLower.startsWith(prefix+'unmute');
+const rawCommand=String(command||((m.text||'').trim().split(/\s+/)[0]||''));
+const invokedCommand=rawCommand.toLowerCase().replace(String(prefix||'').toLowerCase(),'');
+const isUnmute=invokedCommand==='unmuteuser';
 
 /* ================= TARGET DETECTION ================= */
 
@@ -159,10 +168,11 @@ let targetName=getUserName(sock,targetJid);
 
 if(isUnmute){
 
-if(!db[chatId][targetJid])
+const muteKey=await findMuteKey(sock,db[chatId],[targetJid]);
+if(!muteKey)
 return reply(`✘ ${targetName} is not muted`);
 
-delete db[chatId][targetJid];
+delete db[chatId][muteKey];
 saveMutedDb(db);
 
 await sock.sendMessage(chatId,{
@@ -267,15 +277,16 @@ if(!isGroup) return false;
 const db=getMutedDb();
 
 const chatId=m.chat;
-const sender=m.sender;
+const senderCandidates=[m.sender,m.key?.participant,m.key?.participantAlt];
+const muteKey=await findMuteKey(sock,db[chatId],senderCandidates);
 
-if(!db[chatId]?.[sender])
+if(!muteKey)
 return false;
 
-const muteInfo=db[chatId][sender];
+const muteInfo=db[chatId][muteKey];
 
 if(muteInfo.until&&Date.now()>muteInfo.until){
-delete db[chatId][sender];
+delete db[chatId][muteKey];
 saveMutedDb(db);
 return false;
 }

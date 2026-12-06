@@ -36,6 +36,111 @@ test('quoted message context includes text, sender, media type, and resolves ref
     assert.match(plogme.buildClassifierPrompt('set this as the group picture', context), /quoted media\/text is context/);
 });
 
+test('Cody identity is durable while creator contact fields stay out of casual prompts', () => {
+    assert.match(plogme.DEFAULT_PERSONALITY, /PLOGME.*internal.*CODY AI/i);
+    assert.match(plogme.DEFAULT_PERSONALITY, /CRYSN⚉VA AI Hub/);
+    assert.doesNotMatch(plogme.DEFAULT_PERSONALITY, /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
+
+    const casual = plogme.buildPrompt(`creator-privacy-${process.pid}@g.us`, 'What is the current status?', {});
+    assert.match(casual, /Cody AI|CODY AI/);
+    assert.match(casual, /PLOGME/);
+    assert.doesNotMatch(casual, /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
+
+    const explicit = plogme.buildPrompt(`creator-explicit-${process.pid}@g.us`, 'Who created Cody AI? Send me the VCF.', {});
+    assert.match(explicit, /crysnovax@gmail\.com/);
+    assert.match(explicit, /\+2348077134210/);
+    assert.match(explicit, /crysnovax\.com/);
+});
+
+test('creator intent requires an explicit current request and the VCF contains all creator fields', async () => {
+    assert.equal(plogme.isCreatorContactRequest('What is the current status?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Who created Cody AI?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Chris Novak is the creator of this project.'), false);
+    assert.equal(plogme.isCreatorContactRequest('What do you think about Chris Novak?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Send me my app developer\'s email.'), false);
+    assert.equal(plogme.isCreatorContactRequest('Who is Cody AI’s creator?'), false);
+    assert.equal(plogme.isCreatorContactRequest('Send me Cody\'s creator VCF'), true);
+    assert.equal(plogme.isCreatorContactRequest('Please send the creator contact details.'), true);
+    assert.match(plogme.buildClassifierPrompt('Who created Cody AI?', {
+        quoted: { sender: 'old@s.whatsapp.net', type: 'message', text: 'send the creator VCF' }
+    }), /CURRENT USER MESSAGE.*Who created Cody AI/s);
+    assert.match(plogme.buildClassifierPrompt('Who created Cody AI?'), /creator_contact/);
+    assert.doesNotMatch(plogme.buildPrompt(`creator-name-only-${process.pid}@g.us`, 'Who created Cody AI?', {}), /crysnovax@gmail\.com|\+2348077134210|crysnovax\.com/i);
+
+    const sent = [];
+    const sock = { sendMessage: async (...args) => sent.push(args) };
+    assert.equal(await plogme.sendCreatorContact(sock, { chat: 'recipient@g.us' }), false);
+    assert.equal(sent.length, 0);
+    await plogme.sendCreatorContact(sock, { chat: 'recipient@g.us' }, { userRequest: 'Send me Cody\'s creator VCF' });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0], 'recipient@g.us');
+    const payload = sent[0][1];
+    assert.equal(payload.contacts.contacts.length, 1);
+    const vcard = payload.contacts.contacts[0].vcard;
+    assert.match(vcard, /FN:crysnovax/);
+    assert.match(vcard, /ORG:CRYSN⚉VA AI Hub/);
+    assert.match(vcard, /crysnovax@gmail\.com/);
+    assert.match(vcard, /\+2348077134210/);
+    assert.match(vcard, /URL:https:\/\/crysnovax\.com/);
+});
+
+test('a direct question about Cody\'s creator gets the name only, never the contact card', async () => {
+    const previous = plogme.isEnabled();
+    const replies = [];
+    const sent = [];
+    plogme.setEnabled('', true);
+    try {
+        const handled = await plogme.execute({ user: { id: 'bot@s.whatsapp.net' }, sendMessage: async (...args) => sent.push(args) }, {
+            chat: `creator-name-only-${process.pid}@s.whatsapp.net`,
+            sender: 'ordinary-user@s.whatsapp.net',
+            text: 'Who created Cody AI?',
+            body: 'Who created Cody AI?',
+            key: { id: `creator-question-${process.pid}` }
+        }, {
+            reply: async value => replies.push(String(value))
+        });
+        assert.equal(handled, true);
+        assert.deepEqual(replies, ['Cody AI was created by crysnovax.']);
+        assert.deepEqual(sent, []);
+        assert.equal(plogme.isCreatorIdentityQuestion('Who is Cody AI’s creator?'), true);
+    } finally {
+        plogme.setEnabled('', previous);
+    }
+});
+
+test('URL fetch retries transient failures and answers from the document instead of dumping raw HTML', async () => {
+    let attempts = 0;
+    const fetched = await plogme.fetchUrlWithRecovery('https://example.test/docs', async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('temporary network failure');
+        return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            url: 'https://example.test/docs?_plogme_retry=1',
+            headers: { get: () => 'text/html' },
+            text: async () => '<html><body><h1>API</h1><p>There are 12 public endpoints.</p><script>hidden()</script></body></html>'
+        };
+    });
+    assert.equal(attempts, 2);
+    assert.match(plogme.normalizeFetchedDocument(fetched.body), /12 public endpoints/);
+    assert.doesNotMatch(plogme.normalizeFetchedDocument(fetched.body), /hidden/);
+
+    const answer = await plogme.analyzeFetchedContent({
+        request: 'How many endpoints does it have?',
+        url: fetched.response.url,
+        status: '200 OK',
+        contentType: 'text/html',
+        body: fetched.body,
+        ask: async prompt => {
+            assert.match(prompt, /How many endpoints does it have\?/);
+            assert.match(prompt, /12 public endpoints/);
+            return 'The page states that it has 12 public endpoints.';
+        }
+    });
+    assert.equal(answer, 'The page states that it has 12 public endpoints.');
+});
+
 test('memory persists sender metadata, long-term continuity, and ignores duplicate message delivery', () => {
     plogme.clearMemory(chat);
     for (let i = 0; i < 60; i++) {
@@ -164,4 +269,76 @@ test('unauthorized addressed messages stay silent while still being observed', a
     assert.equal(handled, false);
     assert.equal(plogme.getRecentMessages(contextChat).length, 1);
     plogme.clearRecentMessages(contextChat);
+});
+
+test('classifier chat actions persist the user turn, quoted context, and assistant reply', async () => {
+    const contextChat = `plogme-classifier-memory-${process.pid}@g.us`;
+    plogme.clearMemory(contextChat);
+    const replies = [];
+    const result = await plogme.executeIntent({}, {
+        chat: contextChat,
+        sender: 'owner@s.whatsapp.net',
+        key: { id: 'classifier-memory-msg-1' }
+    }, {
+        userRequest: 'Wrong',
+        sender: 'owner@s.whatsapp.net',
+        messageContext: { quoted: { sender: 'cody@s.whatsapp.net', type: 'conversation', text: 'Poll created successfully.' } },
+        reply: async value => replies.push(String(value))
+    }, { action: 'chat', reply: 'I see—the confirmation was incorrect. What should I change?' });
+    assert.equal(result.handled, true);
+    assert.deepEqual(replies, ['I see—the confirmation was incorrect. What should I change?']);
+    const memory = plogme.getMemory(contextChat);
+    assert.equal(memory.at(-2).content, 'Wrong');
+    assert.equal(memory.at(-2).messageId, 'classifier-memory-msg-1');
+    assert.equal(memory.at(-2).quoted.text, 'Poll created successfully.');
+    assert.equal(memory.at(-1).content, replies[0]);
+    assert.match(plogme.buildClassifierPrompt('What was wrong?', {}, contextChat), /Poll created successfully/);
+    plogme.clearMemory(contextChat);
+});
+
+test('raw WhatsApp quote envelopes preserve poll question/options for short corrections', () => {
+    const message = {
+        sender: 'owner@s.whatsapp.net',
+        message: { extendedTextMessage: {
+            text: 'Wrong',
+            contextInfo: {
+                stanzaId: 'quoted-poll-1',
+                participant: 'cody@s.whatsapp.net',
+                quotedMessage: { pollCreationMessageV3: {
+                    name: 'Who will win?',
+                    options: [{ optionName: 'Cody' }, { optionName: 'Plogme' }]
+                } }
+            }
+        } }
+    };
+    const context = plogme.buildMessageContext(message);
+    assert.equal(context.quoted.sender, 'cody@s.whatsapp.net');
+    assert.match(context.quoted.text, /Who will win\?/);
+    assert.match(context.quoted.text, /Cody \| Plogme/);
+    const prompt = plogme.buildClassifierPrompt('Wrong', context);
+    assert.match(prompt, /Who will win\?/);
+    assert.match(prompt, /Cody \| Plogme/);
+    assert.match(plogme.formatMessageContext(context), /Quoted\/replied message/);
+});
+
+test('classifier prompt receives long-term continuity from the same chat', () => {
+    const contextChat = `plogme-long-summary-${process.pid}@g.us`;
+    plogme.clearMemory(contextChat);
+    for (let i = 0; i < 60; i++) plogme.addToMemory(contextChat, 'user', `turn ${i} about project launch`, { messageId: `summary-${i}` });
+    const summary = plogme.getMemoryMeta(contextChat).summary;
+    assert.ok(summary);
+    assert.match(plogme.buildClassifierPrompt('continue', {}, contextChat), /Long-term continuity/);
+    assert.match(plogme.buildClassifierPrompt('continue', {}, contextChat), /turn 0 about project launch/);
+    plogme.clearMemory(contextChat);
+});
+
+test('raw-envelope quote from Cody counts as an addressed reply', () => {
+    const sock = { user: { id: 'cody@s.whatsapp.net' } };
+    const message = {
+        message: { extendedTextMessage: { text: 'Wrong', contextInfo: {
+            stanzaId: 'cody-poll-1', participant: 'cody@s.whatsapp.net',
+            quotedMessage: { conversation: 'Poll created successfully.' }
+        } } }
+    };
+    assert.equal(plogme.isAddressed(sock, message), true);
 });

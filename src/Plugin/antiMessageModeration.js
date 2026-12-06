@@ -38,7 +38,8 @@ async function findMatchingParticipant(sock, participants, candidates) {
 
 function createAntiMessageModeration({
     command, label, description, databaseName, warningDatabaseName,
-    detector, violationLabel, aliases = [], deleteMessage
+    detector, violationLabel, aliases = [], deleteMessage,
+    independent = false
 }) {
     const dbPath = path.join(process.cwd(), 'database', databaseName);
     const warningDbPath = path.join(process.cwd(), 'database', warningDatabaseName);
@@ -113,7 +114,8 @@ function createAntiMessageModeration({
                 msg: sanitize(m.msg || {}),
                 serialized: sanitize(m)
             };
-            if (!m.isGroup || (m.key?.fromMe && !m.__editModeration) || !isModerationEnabled(m.chat)) return false;
+            if (!m.isGroup || (m.key?.fromMe && !m.__editModeration)) return false;
+            if (!independent && !isModerationEnabled(m.chat)) return false;
             const adminwatchEnabled = isAdminwatchEnabled(m.chat, command);
             if (!await shouldApplyAdminwatch(sock, m, command)) return false;
             const config = readJson(dbPath)[m.chat];
@@ -163,7 +165,7 @@ function createAntiMessageModeration({
             } catch (error) {
                 removalError = error;
                 console.error(`[${command.toUpperCase()} DELETE ERROR]`, error?.stack || error?.message || error);
-                if (action === 'delete') {
+                if (action === 'delete' && !removalError?.fallbackSucceeded) {
                     await sock.sendMessage(m.chat, { text: `${label} detected prohibited content, but WhatsApp rejected the delete request. The bot is already recognized as an admin; check the server log for the protocol error.` }, { quoted: mek }).catch(() => {});
                     return false;
                 }

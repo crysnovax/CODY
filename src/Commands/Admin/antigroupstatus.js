@@ -114,6 +114,23 @@ async function deleteGroupStatus(sock, m, mek, context = {}) {
                 participantType: key.participant?.endsWith('@lid') ? 'lid' : 'phone',
                 message: error?.message || String(error),
             });
+            // Some Baileys versions expose deleteGroupStatus but WhatsApp
+            // rejects that method for ordinary group-status envelopes. Fall
+            // back to the normal revoke payload before abandoning deletion.
+            if (hasDedicatedDelete) {
+                try {
+                    await sock.sendMessage(m.chat, { delete: key });
+                    const fallbackError = new Error('Dedicated group-status revoke failed; normal delete fallback succeeded');
+                    fallbackError.fallbackSucceeded = true;
+                    throw fallbackError;
+                } catch (fallbackError) {
+                    if (fallbackError?.fallbackSucceeded) throw fallbackError;
+                    failures.push({
+                        participantType: key.participant?.endsWith('@lid') ? 'lid' : 'phone',
+                        message: fallbackError?.message || String(fallbackError),
+                    });
+                }
+            }
         }
     }
 

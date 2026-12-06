@@ -2,7 +2,7 @@
 // The old mutesticker behavior moved here. @crysnovax—FIX06-08-26
 const fs = require('fs');
 const path = require('path');
-const { participantJids } = require('../../Plugin/identityUtils');
+const { participantJids, identityVariants } = require('../../Plugin/identityUtils');
 
 const STICKER_MUTE_FILE = path.join(__dirname, '../../database/mutedStickersAll.json');
 
@@ -19,6 +19,16 @@ const getMutedDb = () => {
 
 const saveMutedDb = data => {
     fs.writeFileSync(STICKER_MUTE_FILE, JSON.stringify(data, null, 2));
+};
+
+const findMuteKey = async (sock, records, candidates) => {
+    const wanted = new Set();
+    for (const candidate of candidates.filter(Boolean)) {
+        for (const variant of await identityVariants(sock, candidate)) {
+            wanted.add(String(variant).toLowerCase());
+        }
+    }
+    return Object.keys(records || {}).find(key => wanted.has(String(key).toLowerCase())) || null;
 };
 
 /* ================= TIME ================= */
@@ -92,8 +102,9 @@ module.exports = {
 
         /* ================= UNMUTE ================= */
         if (isUnmute) {
-            if (!db[chatId][targetJid]) return reply(`✘ ${targetName} is not sticker-muted`);
-            delete db[chatId][targetJid];
+            const muteKey = await findMuteKey(sock, db[chatId], [targetJid]);
+            if (!muteKey) return reply(`✘ ${targetName} is not sticker-muted`);
+            delete db[chatId][muteKey];
             saveMutedDb(db);
             await sock.sendMessage(chatId, {
                 text: ` 𓄄 @${targetJid.split('@')[0]} *sticker unmuted*`,
@@ -164,14 +175,15 @@ module.exports.handleMutedSticker = async (sock, m, isGroup) => {
 
     const db = getMutedDb();
     const chatId = m.chat;
-    const sender = m.sender;
+    const senderCandidates = [m.sender, m.key?.participant, m.key?.participantAlt];
+    const muteKey = await findMuteKey(sock, db[chatId], senderCandidates);
 
-    if (!db[chatId]?.[sender]) return false;
+    if (!muteKey) return false;
 
-    const muteInfo = db[chatId][sender];
+    const muteInfo = db[chatId][muteKey];
 
     if (muteInfo.until && Date.now() > muteInfo.until) {
-        delete db[chatId][sender];
+        delete db[chatId][muteKey];
         saveMutedDb(db);
         return false;
     }

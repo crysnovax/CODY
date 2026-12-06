@@ -96,14 +96,33 @@ function recordTest(id, name, passed, details = '') {
 function recordError(id, error) {
     const mission = getMission(id);
     if (!mission) return null;
-    const errors = [...(mission.errors || []), { message: String(error?.message || error), at: now() }].slice(-50);
+    const errors = [...(mission.errors || []), { message: String(error?.message || error), code: error?.code || null, at: now() }].slice(-50);
     return updateMission(id, { errors, status: 'blocked' });
 }
 
-function recoverMission(id) {
+function assertOwner(id, context = {}) {
     const mission = getMission(id);
-    if (!mission) return null;
-    updateMission(id, { status: 'running', recoveryCount: Number(mission.recoveryCount || 0) + 1 });
+    if (!mission) return { ok: false, error: 'Mission not found' };
+    const chat = String(context.chat || '');
+    const owner = String(context.owner || context.sender || '');
+    if (mission.chat && chat && mission.chat !== chat) return { ok: false, error: 'Mission belongs to another chat.' };
+    if (mission.owner && owner && mission.owner !== owner) return { ok: false, error: 'Mission belongs to another owner.' };
+    return { ok: true, mission };
+}
+
+function pauseMission(id, context = {}) {
+    const auth = assertOwner(id, context);
+    if (!auth.ok) return auth;
+    updateMission(id, { status: 'paused', cancelRequested: true });
+    addEvent(id, 'paused', 'Mission paused; active steps must stop at their next cancellation checkpoint.');
+    return { ok: true, mission: getMission(id) };
+}
+
+function recoverMission(id, context = {}) {
+    const auth = assertOwner(id, context);
+    if (!auth.ok) return auth;
+    const mission = auth.mission;
+    updateMission(id, { status: 'running', cancelRequested: false, recoveryCount: Number(mission.recoveryCount || 0) + 1 });
     addEvent(id, 'recovery', `Mission resumed from ${mission.status}`);
     return getMission(id);
 }
@@ -116,6 +135,7 @@ function snapshotFiles(id, files = []) {
     const dir = path.join(SNAPSHOT_DIR, snapshotId);
     fs.mkdirSync(dir, { recursive: true });
     const entries = [];
+    const hashes = {};
     for (const raw of files) {
         const abs = path.resolve(ROOT, String(raw));
         if (abs !== ROOT && !abs.startsWith(ROOT + path.sep)) continue;
@@ -125,10 +145,11 @@ function snapshotFiles(id, files = []) {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.copyFileSync(abs, target);
         entries.push(rel);
+        hashes[rel] = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
     }
-    const snapshots = [...(mission.snapshots || []), { id: snapshotId, dir, files: entries, at: now() }].slice(-10);
+    const snapshots = [...(mission.snapshots || []), { id: snapshotId, dir, files: entries, hashes, at: now() }].slice(-10);
     updateMission(id, { snapshots });
-    return { id: snapshotId, dir, files: entries };
+    return { id: snapshotId, dir, files: entries, hashes };
 }
 
 function recordMoveSnapshot(id, from, to) {
@@ -139,11 +160,22 @@ function recordMoveSnapshot(id, from, to) {
     return moves.at(-1);
 }
 
-function rollbackMission(id, snapshotId) {
-    const mission = getMission(id);
-    if (!mission) return { ok: false, error: 'Mission not found' };
+function rollbackMission(id, snapshotId, options = {}) {
+    const auth = assertOwner(id, options);
+    if (!auth.ok) return auth;
+    const mission = auth.mission;
     const snapshot = (mission.snapshots || []).find(item => item.id === snapshotId) || mission.snapshots?.at(-1);
     if (!snapshot || !fs.existsSync(snapshot.dir)) return { ok: false, error: 'Snapshot not found' };
+    if (options.compareAndSwap && options.expectedHashes) {
+        for (const rel of snapshot.files || []) {
+            const target = path.resolve(ROOT, rel);
+            const expected = options.expectedHashes[rel];
+            if (expected && fs.existsSync(target)) {
+                const current = crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex');
+                if (current !== expected) return { ok: false, conflict: true, error: `Rollback refused: ${rel} changed after the expected version.` };
+            }
+        }
+    }
     for (const rel of snapshot.files || []) {
         const source = path.join(snapshot.dir, rel);
         const target = path.resolve(ROOT, rel);
@@ -176,6 +208,8 @@ module.exports = {
     recordTest,
     recordError,
     recoverMission,
+    assertOwner,
+    pauseMission,
     snapshotFiles,
     recordMoveSnapshot,
     rollbackMission

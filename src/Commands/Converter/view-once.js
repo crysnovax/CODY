@@ -4,6 +4,8 @@ const { downloadContentFromMessage, downloadMediaMessage } = require('plogme');
 const { resolvePhoneJidWithMetadata } = require('../../Plugin/identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapShared, findMedia: findSharedMedia } = require('../../Plugin/viewOnce');
+const { recoverMessageByKey } = require('../../Plugin/messageRecovery');
+const { mediaPayloadScore } = require('../../Plugin/messageCache');
 
 const DATA_FILE = path.join(__dirname, '../../../database/vv-reactions.json');
 const AUTOVV_FILE = path.join(__dirname, '../../../database/autovv.json');
@@ -30,6 +32,27 @@ function saveTriggers() {
 function saveAutoVV() {
   fs.mkdirSync(path.dirname(AUTOVV_FILE), { recursive: true });
   fs.writeFileSync(AUTOVV_FILE, JSON.stringify(autoVVChats, null, 2));
+}
+function isAutoVVEnabled(chat) {
+  // Per-chat entries win. A missing entry follows the global `_all` flag,
+  // which defaults to ON so existing behaviour is unchanged. `/autovv on`
+  // therefore affects only this chat, while `/autovv on all` flips `_all`.
+  if (autoVVChats[chat] === true) return true;
+  if (autoVVChats[chat] === false) return false;
+  if (autoVVChats._all === true) return true;
+  if (autoVVChats._all === false) return false;
+  return true;
+}
+function getAutoVVMode() {
+  // Global delivery mode for AutoVV: 'dm' (owner DM, default) or 'chat' (same chat).
+  const mode = autoVVChats && typeof autoVVChats === 'object' ? autoVVChats._mode : null;
+  return mode === 'chat' ? 'chat' : 'dm';
+}
+function ownerJidFor(sock) {
+  const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
+  if (ownerNumber) return `${ownerNumber}@s.whatsapp.net`;
+  const botId = sock?.user?.id ? String(sock.user.id).split(':')[0].split('@')[0] + '@s.whatsapp.net' : null;
+  return botId;
 }
 function unwrapViewOnce(message) {
   let content = message;
@@ -172,15 +195,197 @@ function quotedContent(recovered) {
   return recovered?.fakeObj?.message || recovered?.message || recovered;
 }
 
-async function downloadRecoveredQuoted(sock, recovered, content) {
-  if (typeof recovered?.download === 'function') {
-    const buffer = await recovered.download();
-    const found = findMedia(content);
-    return found ? { type: found.type, media: found.media, buffer } : null;
+function envelopeContent(envelope) {
+  return unwrapViewOnce(envelope?.message || envelope);
+}
+
+// A quoted view-once is stripped by WhatsApp down to `mimetype` + `viewOnce`:
+// no mediaKey, no url, no directPath. That quote can never be decrypted. Only a
+// complete stanza (the Store original or a resend from the linked phone)
+// carries the media key needed to download the media.
+function isDownloadable(media) {
+  return !!(media?.mediaKey && (media.url || media.directPath));
+}
+
+function hasUsableMediaPath(envelope) {
+  const found = findMedia(envelopeContent(envelope));
+  return isDownloadable(found?.media);
+}
+
+// The quote and the Store copy disagree whenever WhatsApp replaced one with an
+// opened/stripped payload, so never assume the recovered quote is the richer
+// of the two: always pick the candidate with the most complete media payload.
+function richestEnvelope(candidates) {
+  let best = null;
+  let bestScore = -1;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const score = mediaPayloadScore(envelopeContent(candidate));
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
   }
+  return best;
+}
+
+function resolveQuotedKey(m, envelope) {
+  const key = envelope?.key || m?.quoted?.key || {};
+  const id = key.id || m?.quoted?.id || m?.message?.extendedTextMessage?.contextInfo?.stanzaId;
+  if (!id) return null;
+  return {
+    ...key,
+    id,
+    remoteJid: key.remoteJid || m?.quoted?.chat || m?.chat,
+    ...(key.participant || m?.quoted?.sender ? { participant: key.participant || m?.quoted?.sender } : {}),
+  };
+}
+
+const pendingResendRequests = new Map();
+const RESEND_DEDUPE_TTL_MS = 20_000;
+
+async function requestMissingQuotedMedia(sock, m, quotedEnvelope) {
+  if (typeof sock?.requestPlaceholderResend !== 'function') return null;
+  const key = quotedEnvelope?.key || m?.quoted?.key;
+  if (!key?.remoteJid || !key?.id) return null;
+
+  // The phone answers a placeholder resend once, so a second `.vv` for the same
+  // stanza must not start an overlapping wait that reports a false failure.
+  const now = Date.now();
+  for (const [pendingId, requestedAt] of pendingResendRequests) {
+    if (now - requestedAt > RESEND_DEDUPE_TTL_MS) pendingResendRequests.delete(pendingId);
+  }
+  if (pendingResendRequests.has(key.id)) return null;
+  pendingResendRequests.set(key.id, now);
+
+  const activeStore = sock.store || global.__codyMessageStore;
+  const remoteJids = [key.remoteJid, m?.quoted?.chat, m?.chat];
+  const recover = async () => {
+    const message = await recoverMessageByKey({
+      store: activeStore,
+      sock,
+      remoteJids,
+      id: key.id,
+    }).catch(() => null);
+    return hasUsableMediaPath(message) ? message : null;
+  };
+
+  let onUpdate;
+  let timer;
+  let resolveResponse;
+  const response = new Promise(resolve => { resolveResponse = resolve; });
+  const checkForResponse = async () => {
+    const message = await recover();
+    if (message) resolveResponse(message);
+  };
+  onUpdate = () => { void checkForResponse(); };
+  sock.ev?.on?.('messages.upsert', onUpdate);
+  sock.ev?.on?.('messages.update', onUpdate);
+  timer = setTimeout(() => resolveResponse(null), 15_000);
+
+  try {
+    const resendKey = {
+      remoteJid: key.remoteJid,
+      id: key.id,
+      fromMe: Boolean(key.fromMe),
+      ...(key.participant ? { participant: key.participant } : {}),
+    };
+    await sock.requestPlaceholderResend(resendKey, {
+      key: resendKey,
+      messageTimestamp: quotedEnvelope?.messageTimestamp,
+      participant: quotedEnvelope?.participant,
+    });
+    const alreadyRecovered = await recover();
+    if (alreadyRecovered) return alreadyRecovered;
+    return await response;
+  } catch (error) {
+    console.warn('[VV PLACEHOLDER RESEND]', error?.message || error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+    pendingResendRequests.delete(key.id);
+    sock.ev?.off?.('messages.upsert', onUpdate);
+    sock.ev?.off?.('messages.update', onUpdate);
+    sock.ev?.removeListener?.('messages.upsert', onUpdate);
+    sock.ev?.removeListener?.('messages.update', onUpdate);
+  }
+}
+
+// Newest WhatsApp clients fan a view-once message out to companion devices as a
+// bare `key.isViewOnce` stub (the old `<unavailable type="view_once"/>`), so
+// nothing arrives that could be stored or quoted later. Ask the phone for the
+// real stanza as it arrives, while it is online, so the Store keeps a
+// downloadable original for AutoVV and `.vv`.
+const earlyResendRequested = new Map();
+const EARLY_RESEND_TTL_MS = 10 * 60 * 1000;
+
+function requestEarlyViewOnceResend(sock, envelope) {
+  const key = envelope?.key;
+  if (!key?.id || !key?.remoteJid) return false;
+  if (typeof sock?.requestPlaceholderResend !== 'function') return false;
+  if (!isAutoVVEnabled(key.remoteJid)) return false;
+
+  const now = Date.now();
+  for (const [id, requestedAt] of earlyResendRequested) {
+    if (now - requestedAt > EARLY_RESEND_TTL_MS) earlyResendRequested.delete(id);
+  }
+  if (earlyResendRequested.has(key.id)) return false;
+  earlyResendRequested.set(key.id, now);
+
+  const resendKey = {
+    remoteJid: key.remoteJid,
+    id: key.id,
+    fromMe: Boolean(key.fromMe),
+    ...(key.participant ? { participant: key.participant } : {}),
+  };
+  Promise.resolve()
+    .then(() => sock.requestPlaceholderResend(resendKey, {
+      key: resendKey,
+      messageTimestamp: envelope?.messageTimestamp,
+      participant: envelope?.participant,
+    }))
+    .catch(error => console.warn('[VV EARLY RESEND]', error?.message || error));
+  return true;
+}
+
+async function attemptMediaDownload(sock, recovered, envelope) {
+  const content = envelopeContent(envelope);
+  const errors = [];
+  if (typeof recovered?.download === 'function') {
+    try {
+      const buffer = await recovered.download();
+      const found = findMedia(content);
+      if (buffer && found) return { downloaded: { type: found.type, media: found.media, buffer } };
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    const downloaded = await downloadMedia(sock, content, envelope);
+    if (downloaded?.buffer) return { downloaded };
+  } catch (error) {
+    errors.push(error);
+    console.warn('[VV DOWNLOAD]', error?.message || error);
+  }
+  return { error: errors[errors.length - 1] || null };
+}
+
+async function downloadRecoveredQuoted(sock, recovered, content) {
   const envelope = recovered?.fakeObj?.message
     ? recovered.fakeObj
     : makeMessageEnvelope(recovered, content);
+  if (typeof recovered?.download === 'function') {
+    try {
+      const buffer = await recovered.download();
+      const found = findMedia(content);
+      if (found && buffer) return { type: found.type, media: found.media, buffer };
+    } catch (error) {
+      // The serialized quote helper can fail even when the Store recovered a
+      // complete WebMessageInfo. Retry via Plogme's envelope-aware downloader
+      // below, which can also request a media reupload for stale paths.
+      console.warn('[VV RECOVERED DOWNLOAD FALLBACK]', error?.message || error);
+    }
+  }
   return downloadMedia(sock, content, envelope);
 }
 
@@ -204,12 +409,38 @@ module.exports = {
       const autovvCmd = prefix + 'autovv';
 
       if (cmd === autovvCmd) {
-        const mode = (args[0] || 'status').toLowerCase();
-        if (!['on', 'off', 'status'].includes(mode)) return reply(`Usage: ${autovvCmd} on | off | status`);
-        if (mode === 'status') return reply(`AutoVV is ${autoVVChats[m.chat] ? 'ON' : 'OFF'} in this chat.`);
-        autoVVChats[m.chat] = mode === 'on';
+        const sub = (args[0] || 'status').toLowerCase();
+        const target = (args[1] || '').toLowerCase();
+        if (sub === 'mode') {
+          const requested = (args[1] || '').toLowerCase();
+          if (!['dm', 'chat'].includes(requested)) return reply(`Usage: ${autovvCmd} mode dm | chat`);
+          autoVVChats._mode = requested;
+          saveAutoVV();
+          return reply(requested === 'dm'
+            ? '`—͟͟͞͞👁️ AutoVV → sent to your DM`'
+            : '`—͟͟͞͞👁️ AutoVV → sent back to the same chat`');
+        }
+
+        // `/autovv on all` / `/autovv off all` (and the reversed form)
+        // flip AutoVV for every PM and group at once.
+        const allAction = sub === 'all' ? target : (target === 'all' ? sub : null);
+        if (allAction === 'on' || allAction === 'off') {
+          autoVVChats._all = allAction === 'on';
+          saveAutoVV();
+          return reply(allAction === 'on'
+            ? '`—͟͟͞͞👁️ AutoVV enabled for all PMs and groups`'
+            : '`—͟͟͞͞👁️ AutoVV disabled for all PMs and groups`');
+        }
+        if (sub === 'all' && target === 'status') {
+          return reply(`AutoVV all PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+        }
+
+        if (!['on', 'off', 'status', 'all'].includes(sub)) return reply(`Usage: ${autovvCmd} on | off | status | on all | off all | mode dm | chat`);
+        if (sub === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.\nAll PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+        // `/autovv on` / `/autovv off` touch only this chat.
+        autoVVChats[m.chat] = sub === 'on';
         saveAutoVV();
-        return reply(`AutoVV ${mode === 'on' ? 'enabled' : 'disabled'} in this chat.`);
+        return reply(`AutoVV ${sub === 'on' ? 'enabled' : 'disabled'} in this chat.`);
       }
 
       // ───── SET REACTION TRIGGER ─────
@@ -220,32 +451,52 @@ module.exports = {
       }
 
       // ───── MUST REPLY ─────
-      const recoveredQuoted = await recoverQuotedMessage(m);
+      let recoveredQuoted = await recoverQuotedMessage(m);
       let quoted = quotedContent(recoveredQuoted) || m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
       if (!quoted) {
         return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Reply to a view-once message.\n╰──────────────────');
       }
 
-      const quotedEnvelope = recoveredQuoted?.fakeObj?.message
+      let quotedEnvelope = recoveredQuoted?.fakeObj?.message
         ? recoveredQuoted.fakeObj
         : makeMessageEnvelope(recoveredQuoted || m, quoted);
 
-      // Unwrap current ephemeral/view-once envelopes.
-      let unwrapped = true;
-      while (unwrapped && quoted) {
-        unwrapped = false;
-        for (const key of ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'documentWithCaptionMessage']) {
-          if (quoted[key]?.message) {
-            quoted = quoted[key].message;
-            unwrapped = true;
-            break;
-          }
+      // WhatsApp strips the quoted copy down to `{ mimetype, viewOnce: true }`.
+      // The media key only survives on the original stanza, so look it up in the
+      // Store before trusting the quote; the two can disagree, and the Store
+      // copy is the only one that can still be decrypted.
+      const quotedKey = resolveQuotedKey(m, quotedEnvelope);
+      const activeStore = sock.store || global.__codyMessageStore;
+      const storedEnvelope = quotedKey
+        ? await recoverMessageByKey({
+            store: activeStore,
+            sock,
+            remoteJids: [quotedKey.remoteJid, m?.chat, m?.quoted?.chat],
+            id: quotedKey.id,
+          }).catch(error => {
+            console.warn('[VV STORE LOOKUP]', error?.message || error);
+            return null;
+          })
+        : null;
+      let envelope = richestEnvelope([storedEnvelope, quotedEnvelope]);
+
+      let found = findMedia(envelopeContent(envelope));
+      let resendAttempted = false;
+      if (found && !isDownloadable(found.media) && quotedKey) {
+        // Nothing on this device can decrypt the stripped quote. Asking the
+        // linked phone is the remaining path, and it only works while the
+        // message is fresh and that phone is online.
+        resendAttempted = true;
+        const resentEnvelope = await requestMissingQuotedMedia(sock, m, { ...quotedEnvelope, key: quotedKey });
+        if (resentEnvelope) {
+          envelope = richestEnvelope([resentEnvelope, envelope]) || envelope;
+          recoveredQuoted = resentEnvelope;
+          found = findMedia(envelopeContent(envelope));
         }
       }
 
-      const found = findMedia(quoted);
       if (!found) {
-        const text = findViewOnceText(quoted);
+        const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ No supported text or media found.\n╰──────────────────');
         if (cmd === vvpCmd) await sock.sendMessage(sender, { text });
         else await sock.sendMessage(m.chat, { text }, { quoted: m });
@@ -255,9 +506,25 @@ module.exports = {
       const type = found.type;
 
       // ───── DOWNLOAD BUFFER ─────
-      const downloaded = await downloadRecoveredQuoted(sock, recoveredQuoted, quoted)
-        || await downloadMedia(sock, quoted, quotedEnvelope);
-      const buffer = downloaded?.buffer;
+      const attempt = await attemptMediaDownload(sock, recoveredQuoted, envelope);
+      const buffer = attempt.downloaded?.buffer;
+      if (!buffer) {
+        // No media key survived anywhere, so this is not a download bug a retry
+        // can fix. Report what actually happened instead of "Error".
+        const reason = attempt.error?.message
+          ? String(attempt.error.message).replace(/[\r\n\t]+/g, ' ').slice(0, 200)
+          : '';
+        console.warn('[VV NO MEDIA KEY]', { id: quotedKey?.id, reason: reason || 'unknown' });
+        return reply(
+          '╭─❍ *CRYSNOVA AI V2.0*\n' +
+          '│ ✘ WhatsApp sent no media key with this view-once message.\n' +
+          '│ The quoted copy is stripped and the Store copy has no mediaKey either.' +
+          (resendAttempted ? '\n│ Asked the linked phone to resend the original; it did not answer.' : '') +
+          (reason ? `\n│ Reason: ${reason}` : '') +
+          '\n│ Keep the linked phone online, then try again while the message is fresh.\n' +
+          '╰──────────────────'
+        );
+      }
 
       const payload = buildMediaPayload(
         type,
@@ -317,28 +584,32 @@ module.exports = {
 
     } catch (err) {
       console.error('[VV ERROR]', err);
-      reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Error unlocking view-once.\n╰──────────────────');
+      const reason = String(err?.message || err || 'Unknown error')
+        .replace(/[\r\n\t]+/g, ' ')
+        .slice(0, 300);
+      reply(`╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Error unlocking view-once.\n│ Reason: ${reason}\n╰──────────────────`);
     }
   }
 };
 
 // Called before command dispatch so AutoVV also handles view-once media
 // messages that contain no text or command prefix.
-module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
+module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
   try {
     const chat = m?.chat || mek?.key?.remoteJid;
-    if (!chat || !autoVVChats[chat] || (mek?.key?.fromMe && !m?.__editModeration && !mek?.__editModeration)) return false;
+    if (!chat || !isAutoVVEnabled(chat) || (mek?.key?.fromMe && !m?.__editModeration && !mek?.__editModeration)) return false;
 
     // Build the raw message envelope — check both mek.message and m.message
     // (smsg may have already copied it over). Also try the wrapper keys
     // directly on mek in case smsg stripped the outer envelope.
-    const rawEnvelope = sanitizeEnvelope(mek?.__rawMessage || mek?.message || m?.message || m?.msg);
+    const rawMessage = mek?.__rawMessage || mek?.message || m?.message || m?.msg;
+    const currentRawEnvelope = sanitizeEnvelope(rawMessage);
     const ownMessage = sanitizeEnvelope(m?.message);
     const ownMsg = sanitizeEnvelope(m?.msg);
 
     // Detect whether this is a view-once message by checking for the
     // wrapper keys at ANY nesting depth (ephemeral → viewOnce → media).
-    const hasViewOnceEnvelope = isViewOnceEnvelope(rawEnvelope) ||
+    const hasViewOnceEnvelope = isViewOnceEnvelope(currentRawEnvelope) ||
       isViewOnceEnvelope(ownMessage) || isViewOnceEnvelope(ownMsg);
     if (!hasViewOnceEnvelope) return false;
 
@@ -352,14 +623,36 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
       processedAutoVV.set(messageId, now);
     }
 
+    // Prefer the richest copy in CODY's active Store. WhatsApp can deliver a
+    // later opened-view-once update whose quoted/current payload has only
+    // `{ viewOnce: true }`, while the original upsert still has the media key
+    // and download path needed to decrypt the media.
+    const currentMessageEnvelope = mek?.message && mek?.key
+      ? mek
+      : makeMessageEnvelope(mek || m, rawMessage);
+    const activeStore = store || sock?.store || global.__codyMessageStore;
+    const storedEnvelope = messageId
+      ? await recoverMessageByKey({
+          store: activeStore,
+          sock,
+          remoteJids: [chat, currentMessageEnvelope?.key?.remoteJid, m?.chat],
+          id: messageId,
+        }).catch(error => {
+          console.error('[AUTOVV STORE RECOVERY]', error?.message || error);
+          return null;
+        })
+      : null;
+    const messageEnvelope = storedEnvelope &&
+      mediaPayloadScore(storedEnvelope) > mediaPayloadScore(currentMessageEnvelope)
+      ? storedEnvelope
+      : currentMessageEnvelope;
+    const rawEnvelope = sanitizeEnvelope(messageEnvelope?.__rawMessage || messageEnvelope?.message || rawMessage);
+
     // Try unwrapping from the raw envelope first (most reliable for detection)
     let content = unwrapShared(rawEnvelope);
 
     // If unwrap didn't change anything (no wrapper found), the message might
     // already be unwrapped by smsg — just use it directly.
-    const messageEnvelope = mek?.message
-      ? mek
-      : makeMessageEnvelope(mek || m, rawEnvelope);
     let media = await downloadMedia(sock, content, messageEnvelope);
 
     // Fallback: check if m.message has media directly (smsg unwrapped it)
@@ -388,20 +681,41 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
       m?.key?.participant,
       m?.key?.participantAlt
     ].filter(Boolean);
-    const recipient = await resolvePhoneJidWithMetadata(sock, chat, senderCandidates)
-      || senderCandidates.find(jid => String(jid).endsWith('@s.whatsapp.net'))
-      || senderCandidates[0];
-    if (!recipient) return false;
+    const senderJid = senderCandidates.find(jid => String(jid).endsWith('@s.whatsapp.net'))
+      || senderCandidates[0]
+      || null;
+    const mode = getAutoVVMode();
+    const targetJid = mode === 'chat'
+      ? chat
+      : (ownerJidFor(sock) || senderJid);
+    if (!targetJid) return false;
+
+    const isGroup = String(chat).endsWith('@g.us');
+    let caption = '';
+    if (mode === 'dm') {
+      const DIV = '─────────────────';
+      let header = '';
+      if (isGroup) {
+        let groupName = 'Unknown Group';
+        try { const md = await sock.groupMetadata(chat); groupName = md?.subject || groupName; } catch {}
+        header += `▸ ${groupName}\n`;
+      }
+      const senderNumber = String(senderJid || '').split('@')[0];
+      header += `▸ @${senderNumber}`;
+      caption = `${DIV}\n  👁️  VIEW-ONCE UNLOCKED\n${DIV}\n${header}\n\n${DIV}`;
+    }
+
     if (media) {
-      const payload = buildMediaPayload(media.type, media.buffer, media.media, '');
+      const payload = buildMediaPayload(media.type, media.buffer, media.media, caption);
       if (!payload) return false;
-      await sock.sendMessage(recipient, payload);
+      if (senderJid) payload.mentions = [senderJid];
+      await sock.sendMessage(targetJid, payload);
     } else {
-      await sock.sendMessage(recipient, { text: viewOnceText });
+      const text = caption ? `${caption}\n${viewOnceText}` : viewOnceText;
+      await sock.sendMessage(targetJid, { text });
     }
-    if (chat.endsWith('@g.us') && (typeof sock.sendMessage === 'function')) {
-      await sock.sendMessage(chat, { delete: mek?.__deleteKey || m?.__deleteKey || m?.key || mek?.key }).catch(() => {});
-    }
+    // AutoVV forwards a copy only. It must never revoke/delete the original
+    // view-once message; AntiVV owns deletion of view-once posts.
     await sock.sendMessage(chat, { react: { text: '👁️', key: m?.key || mek?.key } }).catch(() => {});
     return true;
   } catch (error) {
@@ -413,7 +727,20 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek) {
 };
 
 module.exports.isViewOnceEnvelope = isViewOnceEnvelope;
+module.exports.requestEarlyViewOnceResend = requestEarlyViewOnceResend;
 module.exports.findMedia = findMedia;
 module.exports.setAutoVV = function setAutoVV(chat, enabled) {
   autoVVChats[chat] = Boolean(enabled);
+};
+module.exports.getAutoVVMode = getAutoVVMode;
+module.exports.isAutoVVEnabled = isAutoVVEnabled;
+module.exports.setAutoVVAll = function setAutoVVAll(enabled) {
+  autoVVChats._all = Boolean(enabled);
+  saveAutoVV();
+};
+module.exports.getAutoVVAll = function getAutoVVAll() {
+  return autoVVChats._all !== false;
+};
+module.exports.setAutoVVMode = function setAutoVVMode(mode) {
+  if (mode === 'chat' || mode === 'dm') { autoVVChats._mode = mode; saveAutoVV(); }
 };

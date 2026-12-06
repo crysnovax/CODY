@@ -32,11 +32,30 @@ async function answerIncomingWithGreeting(transport, info) {
         });
         globalThis.__codyPendingVoipCall = null;
         globalThis.__codyActiveVoipCall = call;
-        call.once?.('ended', () => {
+        let mediaConnected = false;
+        const connectionTimer = setTimeout(() => {
+            if (!mediaConnected) {
+                console.error('[CODY VoIP] Accept request was sent, but media did not connect within 15 seconds. state=' + String(call.state));
+            }
+        }, 15000);
+        connectionTimer.unref?.();
+        call.once?.('connected', () => {
+            mediaConnected = true;
+            clearTimeout(connectionTimer);
+            console.log('[CODY VoIP] Call media connected:', info.callId);
+        });
+        if (Number(call.state) === 6) {
+            mediaConnected = true;
+            clearTimeout(connectionTimer);
+            console.log('[CODY VoIP] Call media was already connected:', info.callId);
+        }
+        call.once?.('ended', reason => {
+            clearTimeout(connectionTimer);
             generated.cleanup();
             if (globalThis.__codyActiveVoipCall === call) globalThis.__codyActiveVoipCall = null;
+            console.log('[CODY VoIP] Call ended:', info.callId, 'reason=' + String(reason || 'unknown'));
         });
-        console.log('[CODY VoIP] Answered incoming call with Lunav greeting:', info.callId);
+        console.log('[CODY VoIP] Accept request sent; waiting for call media:', info.callId);
         let responseQueue = Promise.resolve();
         void attachTinyAsr(call, {
             onPartial: text => console.log('[CODY VOIP] Partial:', text),

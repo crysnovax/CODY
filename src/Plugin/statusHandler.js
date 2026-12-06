@@ -7,7 +7,10 @@ const fs = require('fs');
 const path = require('path');
 const { getVar } = require('./configManager');
 
-const seen = new Set();
+// WhatsApp may emit a sparse view-once envelope followed by an enriched
+// envelope with the same status ID. Track each action independently so a
+// sparse update cannot consume SAVE/ACS, and failed actions remain retryable.
+const actionState = new Map();
 const ASS_CONFIG_PATH = path.join(process.cwd(), 'database', 'autosavestatus.json');
 const ACS_CONFIG_PATH = path.join(process.cwd(), 'database', 'autocommentstatus.json');
 const ACS_STICKER_PATH = path.join(process.cwd(), 'database', 'autocommentstatus-sticker.webp');
@@ -60,8 +63,39 @@ function hasResolvedStatusAuthor(event) {
 function getStatusAuthorJid(event) {
     const key = event?.message?.key || event?.message?.fakeObj?.key || {};
     const candidates = key.remoteJid === 'status@broadcast'
-        ? [event?.authorJid, key.participant, key.participantAlt, key.remoteJidAlt, key.remoteJid, event?.message?.sender, event?.message?.from]
-        : [event?.authorJid, key.participant, key.remoteJid, key.participantAlt, key.remoteJidAlt, event?.message?.sender, event?.message?.from];
+        ? [
+            event?.authorJid,
+            key.participant,
+            key.participantAlt,
+            key.senderPn,
+            key.senderLid,
+            key.remoteJidAlt,
+            key.remoteJid,
+            key.sender,
+            key.from,
+            event?.message?.sender,
+            event?.message?.from,
+            event?.sender,
+            event?.from
+        ]
+        : [
+            event?.authorJid,
+            key.participant,
+            key.remoteJid,
+            key.participantAlt,
+            key.senderPn,
+            key.senderLid,
+            key.remoteJidAlt,
+            key.sender,
+            key.from,
+            event?.message?.sender,
+            event?.message?.from,
+            event?.sender,
+            event?.from
+        ];
+    // WhatsApp identifies status authors with PN or LID JIDs. Keep this check
+    // aligned with Plogme so CODY does not report a status as ready when
+    // Plogme would still be unable to resolve its author.
     return candidates.find(jid => ['pn', 'lid'].includes(jidKind(jid)));
 }
 
@@ -205,6 +239,18 @@ async function autoSaveStatus(sock, event) {
         return true;
     }
 
+    // The first view-once notification can contain only `viewOnce: true`.
+    // It is not downloadable yet; wait for the enriched media update instead
+    // of marking ASS as successful with an incomplete payload.
+    if (media.payload?.viewOnce === true
+        && !media.payload.url
+        && !media.payload.directPath
+        && !media.payload.mediaKey
+        && !media.payload.fileLength) {
+        console.log('[STATUS] SAVE waiting: view-once media payload is sparse');
+        return false;
+    }
+
     if (typeof sock.downloadStatus !== 'function') {
         throw new TypeError('This Plogme version lacks downloadStatus() for auto-saving status media');
     }
@@ -277,6 +323,23 @@ async function runAction(label, action, event) {
     }
 }
 
+async function runStatusActionOnce(statusKey, actionName, action, event) {
+    let state = actionState.get(statusKey);
+    if (!state) {
+        state = new Map();
+        actionState.set(statusKey, state);
+    }
+    if (state.has(actionName)) return false;
+
+    // Reserve before network I/O so duplicate callback deliveries cannot send
+    // duplicate reactions or comments while the first call is in flight.
+    state.set(actionName, 'pending');
+    const result = await runAction(actionName, action, event);
+    if (result === false) state.delete(actionName);
+    else state.set(actionName, 'done');
+    return result;
+}
+
 const setupStatusHandler = (sock) => {
     console.log('[STATUS] Baileys status handler attached; waiting for status updates');
 
@@ -330,31 +393,29 @@ const setupStatusHandler = (sock) => {
 
         const author = getStatusAuthorJid(event) || 'unknown';
         const normalizedEvent = { ...event, kind };
-        const seenKey = `${kind}:${author}:${key.id}`;
-        if (seen.has(seenKey)) {
-            console.log(`[STATUS] duplicate ignored ${eventLogContext(event)}`);
-            return;
-        }
-        seen.add(seenKey);
-        if (seen.size > 5000) seen.clear();
+        const statusKey = `${kind}:${author}:${key.id}`;
         const authorResolved = hasResolvedStatusAuthor(event);
 
         if (getVar('AUTO_STATUS_VIEW', true)) {
-            if (authorResolved) await runAction('VIEW', () => markStatusViewed(sock, normalizedEvent), normalizedEvent);
+            if (authorResolved) {
+                await runStatusActionOnce(statusKey, 'VIEW', () => markStatusViewed(sock, normalizedEvent), normalizedEvent);
+            }
             else console.warn(`[STATUS] VIEW skipped: status author unresolved ${eventLogContext(event)}`);
         } else {
             console.log(`[STATUS] VIEW disabled ${eventLogContext(event)}`);
         }
         if (getVar('AUTO_STATUS_LIKE', true)) {
             if (authorResolved) {
-                await new Promise(resolve => setTimeout(resolve, 1000));
-                await runAction('LIKE', () => sendStatusReaction(sock, normalizedEvent), normalizedEvent);
+                await runStatusActionOnce(statusKey, 'LIKE', async () => {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    return sendStatusReaction(sock, normalizedEvent);
+                }, normalizedEvent);
             } else console.warn(`[STATUS] LIKE skipped: status author unresolved ${eventLogContext(event)}`);
         } else {
             console.log(`[STATUS] LIKE disabled ${eventLogContext(event)}`);
         }
-        await runAction('SAVE', () => autoSaveStatus(sock, normalizedEvent), normalizedEvent);
-        await runAction('COMMENT', () => autoCommentStatus(sock, normalizedEvent), normalizedEvent);
+        await runStatusActionOnce(statusKey, 'SAVE', () => autoSaveStatus(sock, normalizedEvent), normalizedEvent);
+        await runStatusActionOnce(statusKey, 'COMMENT', () => autoCommentStatus(sock, normalizedEvent), normalizedEvent);
     }, { from: 'all', includeGroupStatus: true });
 
     console.log('[STATUS] Subscribed through Baileys onStatusMessage()');
@@ -364,7 +425,7 @@ const setupStatusHandler = (sock) => {
     };
 };
 
-setInterval(() => seen.clear(), 30 * 60 * 1000).unref?.();
+setInterval(() => actionState.clear(), 30 * 60 * 1000).unref?.();
 
 module.exports = {
     setupStatusHandler,

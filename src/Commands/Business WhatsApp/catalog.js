@@ -92,7 +92,9 @@ _Works in DMs only_`;
 
 module.exports = {
     name: 'catalog',
-    alias: ['products', 'shop', 'store'],
+    // `.store` is reserved for the temporary owner-only Store diagnostic.
+    // Catalog browsing remains available through `.catalog`, `.products`, and `.shop`.
+    alias: ['products', 'shop'],
     desc: 'Browse business product catalog',
     category: 'Business',
     usage: '.catalog [me|here] [phone?] [limit?]',

@@ -42,13 +42,30 @@ test('PLOGME on/off is one global switch, not a per-chat toggle', () => {
     assert.equal(plogme.isEnabled(privateChat), false);
 });
 
-test('contribute is a separate mode from all and tag', () => {
+test('mode is one global policy shared by every chat', () => {
+    const otherGroup = '12025550123-2@g.us';
+    const privateChat = '12025550123@s.whatsapp.net';
     plogme.setMode(chat, 'contribute');
     assert.equal(plogme.getMode(chat), 'contribute');
+    assert.equal(plogme.getMode(otherGroup), 'contribute');
+    assert.equal(plogme.getMode(privateChat), 'contribute');
     plogme.setMode(chat, 'all');
     assert.equal(plogme.getMode(chat), 'all');
+    assert.equal(plogme.getMode(otherGroup), 'all');
     plogme.setMode(chat, 'tag');
     assert.equal(plogme.getMode(chat), 'tag');
+});
+
+test('a reply to Cody is recognized as an address even without a marker', () => {
+    const sock = { user: { id: '999@s.whatsapp.net' } };
+    assert.equal(plogme.isAddressed(sock, {
+        quoted: { key: { fromMe: true } },
+        mentionedJid: []
+    }, { allowQuote: true }), true);
+    assert.equal(plogme.isAddressed(sock, {
+        quoted: { fakeObj: { key: { fromMe: true } } },
+        mentionedJid: []
+    }, { allowQuote: true }), true);
 });
 
 test('project index persists broken status and lastError fields', () => {

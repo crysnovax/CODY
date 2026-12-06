@@ -10,11 +10,13 @@ const { canTag, quotedText, participantIds } = require('../src/Plugin/groupTag.j
 const { isPrivateModeExempt } = require('../src/Plugin/crysMsg.js');
 const registry = require('../src/Plugin/crysCmd.js');
 
-test('everyone allows all senders in public mode but requires group staff in private mode', () => {
-    assert.equal(canTag({ config: { status: { public: true } } }), true);
+test('everyone always requires a real group-admin or bot-staff role', () => {
+    assert.equal(canTag({ config: { status: { public: true } } }), false);
+    assert.equal(canTag({ config: { status: { public: true } }, isAdmin: 'false', isOwner: 'false' }), false);
     assert.equal(canTag({ config: { status: { public: false } } }), false);
     assert.equal(canTag({ config: { status: { public: 'false' } } }), false);
     assert.equal(canTag({ config: { status: { public: false } }, isAdmin: true }), true);
+    assert.equal(canTag({ config: { status: { public: true } }, isGroupAdmin: true }), true);
     assert.equal(canTag({ config: { status: { public: false } }, isSudo: true }), true);
     assert.equal(canTag({ config: { status: { public: false } }, isDual: true }), true);
     assert.equal(canTag({ config: { status: { public: false } }, isOwner: true }), true);
@@ -37,7 +39,7 @@ test('everyone extracts quoted plain, extended, and caption text', () => {
 test('everyone sends the green group tag with participant mentions and the chosen subject', async () => {
     const sent = [];
     const replies = [];
-    const m = { chat: '12036301234567890@g.us', key: { id: 'quoted-message' } };
+    const m = { isGroup: true, chat: '12036301234567890@g.us', key: { id: 'quoted-message' } };
     const groupMeta = {
         participants: [
             { id: '234800000001@s.whatsapp.net' },
@@ -56,7 +58,7 @@ test('everyone sends the green group tag with participant mentions and the chose
         prefix: '/',
         reply: async text => replies.push(text),
         config: { status: { public: true } },
-        isAdmin: false,
+        isAdmin: true,
         groupMeta
     });
 
@@ -79,6 +81,7 @@ test('everyone uses quoted text and denies ordinary members in private mode', as
     const sent = [];
     const replies = [];
     const m = {
+        isGroup: true,
         chat: '12036301234567890@g.us',
         quoted: { message: { conversation: 'Use this quoted message' } }
     };
@@ -87,7 +90,7 @@ test('everyone uses quoted text and denies ordinary members in private mode', as
 
     await everyone.execute(sock, m, {
         args: [], prefix: '!', reply: async text => replies.push(text),
-        config: { status: { public: true } }, groupMeta
+        config: { status: { public: true } }, isAdmin: true, groupMeta
     });
     assert.equal(sent[0][1].contextInfo.groupMentions[0].groupSubject, 'Use this quoted message');
 
@@ -109,12 +112,34 @@ test('everyone uses quoted text and denies ordinary members in private mode', as
 test('everyone prompts when neither text nor a text quote is available', async () => {
     const replies = [];
     await everyone.execute({ sendMessage: async () => assert.fail('must not send') }, {
-        chat: '12036301234567890@g.us'
+        isGroup: true, chat: '12036301234567890@g.us'
     }, {
         args: [], prefix: '/', reply: async text => replies.push(text),
-        config: { status: { public: true } }, groupMeta: { participants: [] }
+        config: { status: { public: true } }, isAdmin: true, groupMeta: { participants: [] }
     });
     assert.match(replies[0], /Example: \/everyone hello/);
+});
+
+test('everyone rejects direct private-chat invocation even for an owner', async () => {
+    const replies = [];
+    await everyone.execute({ sendMessage: async () => assert.fail('must not send') }, {
+        isGroup: false, chat: '234800000001@s.whatsapp.net'
+    }, {
+        args: ['hello'], prefix: '/', reply: async text => replies.push(text),
+        isOwner: true
+    });
+    assert.deepEqual(replies, ['ⓘ This command can only be used inside a group.']);
+});
+
+test('everyone rejects a group-looking chat when the message is not marked as a group', async () => {
+    const replies = [];
+    await everyone.execute({ sendMessage: async () => assert.fail('must not send') }, {
+        chat: '12036301234567890@g.us'
+    }, {
+        args: ['hello'], prefix: '/', reply: async text => replies.push(text),
+        isGroupAdmin: true
+    });
+    assert.deepEqual(replies, ['ⓘ This command can only be used inside a group.']);
 });
 
 test('participantIds falls back to groupMetadata when router metadata is absent', async () => {

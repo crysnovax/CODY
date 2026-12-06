@@ -14,7 +14,8 @@ const plugin = createAntiMessageModeration({
     databaseName: 'antivv.json',
     warningDatabaseName: 'antivv_warns.json',
     detector: isViewOnceMessage,
-    violationLabel: 'view-once messages'
+    violationLabel: 'view-once messages',
+    independent: true
 });
 
 plugin.handleAntiVV = plugin.handleModeration;

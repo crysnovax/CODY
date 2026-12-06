@@ -5,7 +5,7 @@ const config = require('../../../settings/config');
 // dev placeholder. Without this fallback the command hit the gateway with the
 // placeholder and always failed. (@crysnovax—FIX12-08-26)
 const GATEWAY_URL = process.env.GATEWAY_URL || config.api?.gateway || 'https://api.crysnovax.link';
-const GATEWAY_TOKEN = process.env.GATEWAY_TOKEN || config.api?.gatewayToken || '';
+const GATEWAY_TOKEN = process.env.GATEWAY_TOKEN || config.api?.gatewayToken || 'x';
 
 module.exports = {
     name: 'animesearch',
