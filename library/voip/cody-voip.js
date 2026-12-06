@@ -17,6 +17,7 @@ const resourceUrls = () => ({
     loaderUrl: process.env.CODY_VOIP_LOADER_URL || 'https://raw.githubusercontent.com/SheIITear/baileys-caller/main/assets/wasm/loader.js'
 });
 const greetingText = () => process.env.CODY_VOIP_GREETING || 'Hello, this is Cody AI. Please speak after the tone.';
+const geminiLiveEnabled = () => asBoolean(process.env.CODY_GEMINI_LIVE_ENABLED, false);
 
 let lifecycleSocket = null;
 let stopCurrent = null;
@@ -56,6 +57,16 @@ async function answerIncomingWithGreeting(transport, info) {
             console.log('[CODY VoIP] Call ended:', info.callId, 'reason=' + String(reason || 'unknown'));
         });
         console.log('[CODY VoIP] Accept request sent; waiting for call media:', info.callId);
+        if (geminiLiveEnabled()) {
+            try {
+                const { attachGeminiLive } = require('./cody-gemini-live');
+                await attachGeminiLive(call, { onTranscript: text => console.log('[CODY GEMINI LIVE] Caller:', text) });
+                console.log('[CODY GEMINI LIVE] Experimental live voice bridge attached:', info.callId);
+                return call;
+            } catch (error) {
+                console.error('[CODY GEMINI LIVE] Bridge startup failed; falling back to configured ASR/TTS:', error.message);
+            }
+        }
         let responseQueue = Promise.resolve();
         void attachTinyAsr(call, {
             onPartial: text => console.log('[CODY VOIP] Partial:', text),
@@ -180,6 +191,7 @@ module.exports = {
     asBoolean,
     enabled,
     autoAnswer,
+    geminiLiveEnabled,
     resourcesPath,
     resourceUrls,
     startForSocket,

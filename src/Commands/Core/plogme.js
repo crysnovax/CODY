@@ -1,4 +1,4 @@
-// plogme.js — the internal processing AI (JARVIS-style) for CODY AI V2.
+// plogme.js — the internal processing AI (Cody-style) for CODY AI V2.
 //
 // PLOGME is a high-tech auto-reply chatbot: it chats like the old chatbot,
 // keeps persistent memory, and (for owner/sudo/dual) can control the bot —
@@ -65,6 +65,8 @@ const passiveContext = require('./plogme-context');
 const socialPolicy = require('./plogme-social');
 const knowledge = require('./plogme-knowledge');
 const agentTools = require('./plogme-agent-tools');
+const { EncryptedConnections, githubAction, OAUTH_PROVIDERS, TOKEN_PROVIDERS } = require('./plogme-integrations');
+const platformConnections = new EncryptedConnections();
 
 const DATA_DIR = path.join(process.cwd(), 'database');
 const PENDING_FILE = path.join(DATA_DIR, 'plogme_pending.json');
@@ -679,7 +681,7 @@ const FILES = {
 
 const DEFAULT_PERSONALITY =
     'You are PLOGME, the internal/control brain of CODY AI (also called Cody AI), the CODY AI V2 WhatsApp bot. ' +
-    'You are a high-tech assistant like JARVIS: you chat naturally, you remember things, and you can ' +
+    'You are a high-tech assistant like Cody: you chat naturally, you remember things, and you can ' +
     'help the owner control the bot — run commands, toggle commands, fix code, add or delete commands ' +
     'and files, reload or restart the bot, test things, and developer mode. Keep replies short, sharp ' +
     'and friendly. You are alive inside the bot and are the smarter, always-on version of the chatbot. ' +
@@ -3328,6 +3330,78 @@ async function executeIntent(sock, m, opts, intent) {
             case 'create_patch': {
                 const result = { ok: true, preview: true, path: String(intent.path || ''), find: String(intent.find || ''), content: String(intent.content || ''), applies: false };
                 await opts.reply(`_*Patch preview created; nothing was applied.*_\nPath: ${result.path || '(unspecified)'}\nFind: ${result.find ? 'provided' : 'not provided'}\nReplacement: ${result.content ? 'provided' : 'not provided'}`);
+                return { handled: true, verified: true, outputs: result };
+            }
+
+            case 'github_list_repositories':
+            case 'github_get_repository':
+            case 'github_inspect_tree':
+            case 'github_read_file':
+            case 'github_repository_download':
+            case 'github_search_code':
+            case 'github_pull_requests':
+            case 'github_create_branch':
+            case 'github_write_file':
+            case 'github_batch_write_files':
+            case 'github_delete_file':
+            case 'github_create_pull_request':
+            case 'github_merge_pull_request':
+            case 'github_enable_pages':
+            case 'github_pages_status':
+            case 'github_list_workflows':
+            case 'github_list_workflow_runs':
+            case 'github_dispatch_workflow':
+            case 'github_rerun_failed_actions':
+            case 'github_security_audit': {
+                try {
+                    const result = await githubAction(intent, { approved: opts.approved === true, githubToken: await platformConnections.accessToken(m.sender || opts.sender, 'github').catch(() => process.env.GITHUB_TOKEN) });
+                    const binary = Buffer.isBuffer(result?.buffer) ? result.buffer : null;
+                    const output = binary ? { ...result, buffer: `[binary ${binary.length} bytes]` } : result;
+                    if (binary && typeof opts.sendMessage === 'function') await opts.sendMessage(m.chat, { document: binary, mimetype: 'application/gzip', fileName: `${String(result.repository || 'github-repository').replace(/[^a-z0-9_.-]/ig, '_')}-${result.branch || 'archive'}.tar.gz` }, { quoted: m });
+                    await opts.reply(`_*GitHub ${action.replace(/^github_/, '').replace(/_/g, ' ')}*_${output ? `\n\`\`\`json\n${JSON.stringify(output, null, 2).slice(0, 7000)}\n\`\`\`` : ''}`);
+                    return { handled: true, verified: true, outputs: output };
+                } catch (error) {
+                    await opts.reply(`_✘ GitHub action failed:_ ${error.message}`);
+                    return { handled: true, verified: false, error: error.message };
+                }
+            }
+
+            case 'voice_call_status': {
+                const voip = require('../../../library/voip/cody-voip');
+                const result = { enabled: voip.enabled(), autoAnswer: voip.autoAnswer(), geminiLive: voip.geminiLiveEnabled(), active: Boolean(globalThis.__codyActiveVoipCall), pending: Boolean(globalThis.__codyPendingVoipCall) };
+                await opts.reply(`_*Experimental voice-call status*_\n${JSON.stringify(result, null, 2)}`);
+                return { handled: true, verified: true, outputs: result };
+            }
+            case 'platform_list_connectors': {
+                const oauth = await platformConnections.listOAuth(m.sender || opts.sender);
+                const tokens = await platformConnections.listTokens(m.sender || opts.sender);
+                await opts.reply(`_*Connected platforms*_\nOAuth: ${oauth.map(x => `${x.provider} (${x.account})`).join(', ') || 'none'}\nAPI tokens: ${tokens.map(x => `${x.provider} (${x.account})`).join(', ') || 'none'}\n\nAvailable OAuth foundations: ${Object.keys(OAUTH_PROVIDERS).join(', ')}\nAvailable API-token connections: ${Object.keys(TOKEN_PROVIDERS).join(', ')}`);
+                return { handled: true, verified: true, outputs: { oauth, tokens } };
+            }
+            case 'platform_connect_start': {
+                const result = await platformConnections.beginOAuth(m.sender || opts.sender, String(intent.provider || '').toLowerCase());
+                await opts.reply(`_*Connect ${result.provider}:*_\n${result.url}\n_This link expires in ${result.expiresInMinutes} minutes._`);
+                return { handled: true, verified: true, outputs: result };
+            }
+            case 'platform_disconnect': {
+                const provider = String(intent.provider || '').toLowerCase();
+                const result = intent.kind === 'token' ? await platformConnections.disconnectToken(m.sender || opts.sender, provider) : await platformConnections.disconnectOAuth(m.sender || opts.sender, provider);
+                await opts.reply(result.disconnected ? `_*Disconnected ${provider}._*` : `_${provider} was not connected._`);
+                return { handled: true, verified: true, outputs: result };
+            }
+            case 'api_token_connect': {
+                const result = await platformConnections.connectToken(m.sender || opts.sender, intent.provider, intent.token);
+                await opts.reply(`_*Encrypted API-token connection verified:*_ ${result.provider} (${result.account})`);
+                return { handled: true, verified: true, outputs: result };
+            }
+            case 'api_token_list': {
+                const result = await platformConnections.listTokens(m.sender || opts.sender);
+                await opts.reply(`_*Encrypted API-token connections*_\n${result.map(x => `• ${x.provider} — ${x.account}`).join('\n') || '_None connected._'}`);
+                return { handled: true, verified: true, outputs: result };
+            }
+            case 'api_token_disconnect': {
+                const result = await platformConnections.disconnectToken(m.sender || opts.sender, intent.provider);
+                await opts.reply(result.disconnected ? `_*Disconnected ${result.provider}._*` : '_That token connection was not found._');
                 return { handled: true, verified: true, outputs: result };
             }
 

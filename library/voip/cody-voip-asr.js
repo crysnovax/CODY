@@ -101,7 +101,7 @@ async function playPcmFile(call, filePath) {
                 const frameBytes = Math.min(completeBytes, frameSamples * Float32Array.BYTES_PER_ELEMENT);
                 call.writeAudio(pending.subarray(0, frameBytes));
                 pending = pending.subarray(frameBytes);
-                // JARVIS/Flexi’s adapter deliberately feeds 20 ms frames at
+                // Cody/Flexi’s adapter deliberately feeds 20 ms frames at
                 // real time. Bursting FFmpeg output into the WhatsApp engine
                 // can overflow its capture buffer and make speech disappear.
                 await new Promise(resolve => setTimeout(resolve, 20));

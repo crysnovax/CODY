@@ -1,4 +1,4 @@
-// plogme.js — the internal processing AI (JARVIS-style) for CODY AI V2.
+// plogme.js — the internal processing AI (Cody-style) for CODY AI V2.
 //
 // PLOGME is a high-tech auto-reply chatbot: it chats like the old chatbot,
 // keeps persistent memory, and (for owner/sudo/dual) can control the bot —
@@ -49,7 +49,7 @@ const FILES = {
 
 const DEFAULT_PERSONALITY =
     'You are PLOGME, the internal processing AI of the CODY AI V2 WhatsApp bot (made by crysnovax). ' +
-    'You are a high-tech assistant like JARVIS: you chat naturally, you remember things, and you can ' +
+    'You are a high-tech assistant like Cody: you chat naturally, you remember things, and you can ' +
     'help the owner control the bot — run commands, toggle commands, fix code, add or delete commands ' +
     'and files, reload or restart the bot, test things, and developer mode. Keep replies short, sharp ' +
     'and friendly. You are alive inside the bot and are the smarter, always-on version of the chatbot.';
@@ -875,7 +875,7 @@ async function execute(sock, m, opts) {
 
         // Auto-reply chatbot (works like the old chatbot, but always-on for
         // privileged users even in commands they own).
-        // FIX09-08-26: DMs are ON by default so the JARVIS-style chatbot works
+        // FIX09-08-26: DMs are ON by default so the Cody-style chatbot works
         // out of the box — an explicit `.plogme off` in a chat is still honored.
         let on = isEnabled(m.chat);
         if (!m.isGroup) {
