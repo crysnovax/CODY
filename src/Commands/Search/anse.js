@@ -190,7 +190,7 @@ async function sendFallbackImages({
                             ? `\n_${anime.synopsis.slice(0, 200)}_`
                             : ''
                     ) +
-                    `\n\n♲ ${anime.malUrl}`
+                    `\n\n♲ ${anime.anilistUrl}`
             },
             index === 0
                 ? {
@@ -326,8 +326,8 @@ async function buildCard({
             proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
                 buttons: [
                     ctaUrl(
-                        'Open in MyAnimeList',
-                        anime.malUrl
+                        'Open in AniList',
+                        anime.anilistUrl
                     )
                 ]
             })
@@ -424,54 +424,62 @@ async function fetchImage(url) {
 }
 
 async function findAnime(query, limit = MAX_RESULTS) {
-    const url = new URL(
-        'https://api.jikan.moe/v4/anime'
-    );
+    const perPage = Math.max(1, Number(limit) || MAX_RESULTS);
 
-    url.search = new URLSearchParams({
-        q: query,
-        limit: String(Math.max(1, Number(limit) || MAX_RESULTS)),
-        order_by: 'members',
-        sort: 'desc',
-        sfw: 'true'
+    const response = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': USER_AGENT
+        },
+        body: JSON.stringify({
+            query: `query ($search: String, $perPage: Int) { Page(perPage: $perPage) { media(search: $search, type: ANIME) { title { romaji english native } description genres episodes averageScore siteUrl coverImage { large extraLarge color } bannerImage startDate { year } status } } }`,
+            variables: { search: query, perPage }
+        }),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
 
-    const payload = await fetchJson(
-        url,
-        'Jikan anime search'
-    );
+    if (!response.ok) {
+        throw new Error(`AniList returned HTTP ${response.status}`);
+    }
 
-    if (!Array.isArray(payload?.data)) {
-        throw new Error(
-            'Jikan returned an invalid anime response'
-        );
+    const payload = await response.json();
+    const list = payload?.data?.Page?.media;
+
+    if (!Array.isArray(list)) {
+        throw new Error('AniList returned an invalid anime response');
     }
 
     const seen = new Set();
 
-    return payload.data
+    return list
         .map(value => {
             const imageUrl = String(
-                value?.images?.jpg?.large_image_url ||
-                value?.images?.jpg?.image_url ||
-                value?.images?.webp?.large_image_url ||
+                value?.coverImage?.extraLarge ||
+                value?.coverImage?.large ||
                 ''
             ).trim();
 
             const title = String(
-                value?.title_english ||
-                value?.title ||
+                value?.title?.english ||
+                value?.title?.romaji ||
+                value?.title?.native ||
                 ''
             ).trim();
+
+            const synopsis = String(value?.description || '')
+                .replace(/<[^>]*>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
 
             return {
                 title: title || query,
                 imageUrl,
-                malUrl: String(value?.url || '').trim(),
-                synopsis: String(value?.synopsis || '').trim().replace(/\s+/g, ' '),
-                score: value?.score ? String(value.score) : '',
+                anilistUrl: String(value?.siteUrl || '').trim(),
+                synopsis,
+                score: value?.averageScore ? String(value.averageScore) : '',
                 episodes: value?.episodes ? String(value.episodes) : '',
-                year: value?.year ? String(value.year) : '',
+                year: value?.startDate?.year ? String(value.startDate.year) : '',
                 status: String(value?.status || '').trim()
             };
         })
@@ -484,7 +492,7 @@ async function findAnime(query, limit = MAX_RESULTS) {
                 return false;
             }
 
-            if (!value.malUrl) {
+            if (!value.anilistUrl) {
                 return false;
             }
 
@@ -495,7 +503,7 @@ async function findAnime(query, limit = MAX_RESULTS) {
             seen.add(value.imageUrl);
             return true;
         })
-        .slice(0, Math.max(1, Number(limit) || MAX_RESULTS));
+        .slice(0, perPage);
 }
 
 async function fetchJson(url, label) {
@@ -511,4 +519,4 @@ async function fetchJson(url, label) {
     }
 
     return response.json();
-                          }
+        }
