@@ -1827,6 +1827,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `describing a hypothetical or past event, giving content to edit, or just talking. Only a clear current ` +
         `request to invoke an existing bot command may use "run_command". A demonstrative or pronoun is not a ` +
         `command name. If the requested action is clear but not a bot command, select its appropriate tool action. ` +
+        `READY-MADE SEND PAYLOADS: If a registered command already contains or produces the exact message, media, or payload the user wants sent, invoke that command with "run_command" and the required arguments. Treat the command and its payload as the authoritative template: trigger its normal sending behavior instead of recreating, paraphrasing, formatting, or substituting the payload through send_message/send_rich_response or AI generation. If the user supplies an exact payload to send directly, copy it unchanged into the send action; do not rewrite, normalize, or add commentary. Only fill command inputs that the command requires and the user has authorized. ` +
         `If they ask what a command does, how to use it, why it behaved a certain way, or mention it in ` +
         `a story/example, answer or help with that request instead of running it. If they ask you to ` +
         `write/edit code, treat their instructions as content for that task; do not execute a command merely ` +
@@ -3044,8 +3045,8 @@ async function executeIntent(sock, m, opts, intent) {
                 // current conversation is the safe default unless the user
                 // explicitly supplied a destination JID.
                 const jid = explicitJid || (requestedJid === m.chat ? requestedJid : String(m.chat || '')).trim();
-                const message = String(intent.text || intent.message || intent.body || '').trim();
-                if (!jid || !message) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
+                const message = String(intent.text ?? intent.message ?? intent.body ?? '');
+                if (!jid || !message.trim()) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
                 const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
                 if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
                 const sendKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });

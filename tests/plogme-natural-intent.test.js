@@ -46,6 +46,8 @@ test('classifier prompt gives the model structured tools, not only command names
     assert.match(prompt, /AVAILABLE COMMAND TOOLS/);
     assert.match(prompt, /"name":"play"/);
     assert.match(prompt, /"description":"Download YouTube audio/);
+    assert.match(prompt, /READY-MADE SEND PAYLOADS/);
+    assert.match(prompt, /trigger its normal sending behavior instead of recreating/);
     assert.match(prompt, /clarify/);
 });
 
@@ -110,6 +112,23 @@ test('generic text sends ignore an unrequested @lid destination', async () => {
     });
     assert.equal(result.verified, true);
     assert.equal(sent[0][0], '12036301234567890@g.us');
+});
+
+test('direct text sends preserve the supplied payload exactly', async () => {
+    const sent = [];
+    const exactPayload = '\n  exact template payload\nwith original spacing  \n';
+    const result = await plogme.executeIntent({
+        sendMessage: async (...args) => { sent.push(args); return { key: { id: 'msg-exact-payload' } }; }
+    }, { chat: 'exact-payload@s.whatsapp.net' }, {
+        userRequest: 'send this exact payload unchanged',
+        reply: async () => {}
+    }, {
+        action: 'send_message',
+        text: exactPayload
+    });
+
+    assert.equal(result.verified, true);
+    assert.equal(sent[0][1].text, exactPayload);
 });
 
 test('ambiguous requests can return clarification without executing a command', async () => {
