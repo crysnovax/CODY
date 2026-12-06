@@ -26,6 +26,13 @@ registerCommand({
     argsSchema: { type: 'object', properties: { place: { type: 'string' }, latitude: { type: 'number' }, longitude: { type: 'number' } } },
     execute: async () => {}
 });
+registerCommand({
+    name: 'menu',
+    alias: ['help'],
+    desc: 'Show the real CODY AI menu',
+    category: 'Bot',
+    execute: async () => {}
+});
 
 test('live command catalog describes music and location tools', () => {
     const catalog = plogme.commandToolCatalog();
@@ -64,6 +71,49 @@ test('classifier accepts a model-selected play command from the tool catalog', a
         command: 'play',
         args: 'Assurance by Davido'
     });
+});
+
+test('direct menu requests resolve to the registered command without asking the model', async () => {
+    let modelCalls = 0;
+    const command = require('../src/Plugin/crysCmd').getCommand('menu');
+    const original = command.execute;
+    const replies = [];
+    let executions = 0;
+    command.execute = async (_sock, _message, { reply }) => {
+        executions++;
+        await reply('REAL_REGISTERED_MENU');
+    };
+    try {
+        for (const request of ['Cody menu please', 'I said run menu']) {
+            const intent = await plogme.classifyIntent(request, {}, '', async () => {
+                modelCalls++;
+                return JSON.stringify({ action: 'chat', reply: 'invented menu' });
+            });
+            assert.deepEqual(intent, { action: 'run_command', command: 'menu', args: '' });
+            const result = await plogme.executeIntent({}, { chat: 'menu-test@s.whatsapp.net' }, {
+                authorized: true,
+                userRequest: request,
+                reply: async text => replies.push(String(text))
+            }, intent);
+            assert.equal(result.verified, true);
+        }
+    } finally {
+        command.execute = original;
+    }
+    assert.equal(modelCalls, 0);
+    assert.equal(executions, 2);
+    assert.equal(replies.filter(text => text === 'REAL_REGISTERED_MENU').length, 2);
+    assert.equal(replies.some(text => /invented menu/i.test(text)), false);
+});
+
+test('menu explanations remain classifier questions rather than command invocations', async () => {
+    let modelCalls = 0;
+    const intent = await plogme.classifyIntent('Cody, what does the menu command show?', {}, '', async () => {
+        modelCalls++;
+        return JSON.stringify({ action: 'chat', reply: 'It shows the registered commands.' });
+    });
+    assert.deepEqual(intent, { action: 'chat', reply: 'It shows the registered commands.' });
+    assert.equal(modelCalls, 1);
 });
 
 test('classifier converts a misclassified location message into a dedicated location action', async () => {

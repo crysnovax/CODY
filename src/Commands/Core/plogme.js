@@ -1374,6 +1374,37 @@ function commandToolCatalog() {
         return tools.sort((a, b) => a.name.localeCompare(b.name));
     } catch { return []; }
 }
+
+// Resolve a narrow, explicit natural-language invocation against the live
+// registry before asking the model. This prevents simple requests such as
+// "Cody menu please" or "I said run menu" from turning into invented text.
+function resolveExplicitCommandInvocation(userText) {
+    let value = String(userText || '').trim()
+        .replace(/^(?:cody(?:\s+ai)?)[\s,:;.!?-]*/i, '')
+        .replace(/^(?:(?:i said|i meant|i asked(?: you)? to|i want you to|please|kindly|can you|could you)\s+)+/i, '')
+        .replace(/\s*(?:please|kindly|now|for me)[.!?]*$/i, '')
+        .replace(/[.!?]+$/g, '')
+        .trim();
+    if (!value || /^(?:what|why|how|explain|describe|tell me|what does|how do)\b/i.test(value)) return null;
+
+    const match = value.match(/^(?:(run|execute|use|open|show|display|send|trigger|call)\s+)?(?:(?:the|a|this)\s+)?(?:command\s+)?([a-z0-9][\w-]*)(?:\s+([\s\S]+))?$/i);
+    if (!match) return null;
+    const [, verb, requestedName, rawArgs = ''] = match;
+    const args = rawArgs.trim();
+    // Without an explicit action verb, only a bare command name (optionally
+    // followed by politeness already stripped above) counts as invocation.
+    if (!verb && args) return null;
+    try {
+        const { getCommand } = require('../../Plugin/crysCmd');
+        const command = getCommand(requestedName);
+        const canonicalName = String(command?.name || '').toLowerCase();
+        if (!canonicalName || PLOGME_BLOCKED_COMMANDS.has(canonicalName) || typeof command.execute !== 'function') return null;
+        return { command: canonicalName, args };
+    } catch {
+        return null;
+    }
+}
+
 function isEvaluatorRequest(text) {
     const value = String(text || '');
     return /\b(?:run|execute|evaluate|test|try|use)\b[\s\S]{0,50}\b(?:python(?:3)?|javascript|js|shell|bash)\b/i.test(value) ||
@@ -2028,6 +2059,8 @@ async function shouldEngage(chat, userText, messageContext, ask = askAI) {
 // Classify a privileged message into a structured intent. Returns the intent
 // object, or null when the AI is unreachable / the response is unparsable.
 async function classifyIntent(userText, messageContext = {}, chat = '', ask = askAI) {
+    const directCommand = resolveExplicitCommandInvocation(userText);
+    if (directCommand) return { action: 'run_command', ...directCommand };
     const prompt = buildClassifierPrompt(userText, messageContext, chat);
     const parseKnownIntent = raw => {
         const parsed = parseIntentJson(raw);
