@@ -18,9 +18,10 @@
     "cody",
     "cody-ai",
     "plogme",
-    "zee-bot"
+    "zee-bot",
+    "𝓬𝓻𝔂𝓼𝓷𝓸𝓿𝓪𝔁 𝓿𝓮𝓻𝓲𝓯𝓲𝓮𝓭‎"
   ],
-  "author": "𝓬𝓻𝔂𝓼𝓷𝓸𝓿𝓪𝔁 𝓿𝓮𝓻𝓲𝓯𝓲𝓮𝓭‎",
+  "author": "plogme",
   "license": "MIT",
   "dependencies": {
     "@adiwajshing/keyed-db": "^0.2.4",
@@ -67,7 +68,7 @@
     "pdfkit": "^0.17.2",
     "pino": "^8.17.2",
     "play-dl": "^1.9.7",
-    "plogme": "^2.2.20",
+    "plogme": "^2.2.21",
     "qrcode": "^1.5.4",
     "ruhend-scraper": "^9.0.5",
     "sharp": "^0.35.3",
