@@ -167,13 +167,13 @@ const config = {
             process.env.BOT_NAME         ||
             getVar('BOT_NAME')           ||
             userConfig?.bot?.name        ||
-            'CRYSNOVA AI',
+            'Cody AI',
 
         packname:
             process.env.BOT_NAME         ||
             getVar('BOT_NAME')           ||
             userConfig?.bot?.name        ||
-            'CRYSNOVA AI',
+            'Cody AI',
 
         prefix: (() => {
             // Runtime (`.setvar PREFIX`) wins so an in-bot change is never
