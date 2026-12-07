@@ -68,10 +68,10 @@ _BRIDGE_MARKER = ${JSON.stringify(bridgeMarker)}
 def _cody_action(action, **payload):
     print(_BRIDGE_MARKER + json.dumps({"action": action, **payload}, ensure_ascii=False), flush=True)
 
-def send_message(chat, text):
-    if isinstance(text, dict):
-        text = text.get("text", "")
-    _cody_action("send_message", chat=str(chat), text=str(text))
+def send_message(chat, payload):
+    if not isinstance(payload, dict):
+        payload = {"text": str(payload)}
+    _cody_action("send_message", chat=str(chat), payload=payload)
 
 def reply(text):
     _cody_action("reply", text=str(text))
@@ -91,8 +91,15 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                     }
                     try {
                         const action = JSON.parse(line.slice(bridgeMarker.length));
-                        if (action.action === 'send_message' && action.chat && typeof action.text === 'string') {
-                            await sock.sendMessage(action.chat, { text: action.text }, { quoted: m });
+                        if (action.action === 'send_message' && action.chat && action.payload &&
+                            typeof action.payload === 'object' && !Array.isArray(action.payload)) {
+                            const payload = { ...action.payload };
+                            for (const key of ['image', 'video', 'audio', 'document', 'sticker']) {
+                                if (typeof payload[key] === 'string' && /^https?:\/\//i.test(payload[key])) {
+                                    payload[key] = { url: payload[key] };
+                                }
+                            }
+                            await sock.sendMessage(action.chat, payload, { quoted: m });
                             actionCount++;
                         } else if (action.action === 'reply' && typeof action.text === 'string') {
                             await reply(action.text);
@@ -113,6 +120,7 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                 const timeTaken = Date.now() - startTime;
                 const dispatched = await dispatchBridgeActions(result);
                 const output = dispatched.output || (dispatched.actionCount ? '' : 'No output');
+                if (!output && dispatched.actionCount) return;
                 if (output.length > MAX_INLINE) return await sendAsFile(output, timeTaken);
                 return reply(`*⚉ Python* _(${timeTaken}ms)_\n\`\`\`\n${output}\n\`\`\``);
             } catch (err) {

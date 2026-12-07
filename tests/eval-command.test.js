@@ -75,6 +75,25 @@ test('raw Python bridge dispatches send_message and reply helpers', async () => 
     assert.ok(context.replies.some(value => value === 'bridge reply'));
 });
 
+test('raw Python bridge sends structured payloads without an empty result reply', async () => {
+    const context = createContext(
+        `send_message(chat, {"image": "https://example.test/image.jpg", "caption": "hello"})
+send_message(chat, {"location": {"degreesLatitude": 1, "degreesLongitude": 2}})`,
+        { command: 'raw-python' }
+    );
+
+    await evalCommand.execute(context.sock, context.message, context);
+
+    assert.deepEqual(context.sent[0].content, {
+        image: { url: 'https://example.test/image.jpg' },
+        caption: 'hello'
+    });
+    assert.deepEqual(context.sent[1].content, {
+        location: { degreesLatitude: 1, degreesLongitude: 2 }
+    });
+    assert.equal(context.replies.length, 0);
+});
+
 test('eval control only accepts on/off and enables the raw trigger', async t => {
     t.after(() => executionToggle.setEnabled('eval', false));
     const context = createContext('on', { command: 'eval', args: ['on'] });
