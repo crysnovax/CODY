@@ -1,6 +1,6 @@
 'use strict';
 
-const { downloadUniversal } = require('../../Plugin/socialDl');
+const { downloadUniversal, sendDownloadedMedia } = require('../../Plugin/socialDl');
 
 function findUrl(text) {
     return String(text || '').match(/https?:\/\/(?:www\.)?capcut\.com\/[^\s]+/i)?.[0]?.replace(/[)\]>.,;!?]+$/, '') || null;
@@ -24,12 +24,8 @@ module.exports = {
 
         await reply('_*✪ Downloading CapCut media...*_');
         try {
-            const { buffer, mimetype } = await downloadUniversal(url);
-            await sock.sendMessage(m.chat, {
-                video: buffer,
-                mimetype,
-                caption: '⬇️ *CapCut Downloader*'
-            }, { quoted: m });
+            const media = await downloadUniversal(url);
+            await sendDownloadedMedia(sock, m, media, '⬇️ *CapCut Downloader*');
         } catch (error) {
             console.error('[CAPCUT DOWNLOAD]', error.message || error);
             return reply(`✘ CapCut download failed: ${error.message || error}`);

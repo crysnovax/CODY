@@ -1,6 +1,6 @@
 'use strict';
 
-const { downloadUniversal } = require('../../Plugin/socialDl');
+const { downloadUniversal, sendDownloadedMedia } = require('../../Plugin/socialDl');
 
 function findUrl(text) {
     return String(text || '').match(/https?:\/\/(?:www\.)?(?:x\.com|twitter\.com)\/[^\s]+/i)?.[0]?.replace(/[)\]>.,;!?]+$/, '') || null;
@@ -24,12 +24,8 @@ module.exports = {
 
         await reply('_*✪ Downloading X/Twitter media...*_');
         try {
-            const { buffer, mimetype } = await downloadUniversal(url);
-            await sock.sendMessage(m.chat, {
-                video: buffer,
-                mimetype,
-                caption: '⬇️ *X/Twitter Downloader*'
-            }, { quoted: m });
+            const media = await downloadUniversal(url);
+            await sendDownloadedMedia(sock, m, media, '⬇️ *X/Twitter Downloader*');
         } catch (error) {
             console.error('[X DOWNLOAD]', error.message || error);
             return reply(`✘ X/Twitter download failed: ${error.message || error}`);

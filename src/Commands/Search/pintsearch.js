@@ -1,11 +1,7 @@
 'use strict';
 
 
-const {
-    generateWAMessageFromContent,
-    proto,
-    prepareWAMessageMedia
-} = require('plogme');
+const { sendImageCarousel } = require('../../Plugin/socialDl');
 
 const FETCH_DELAY_MS = 500;
 const MAX_RESULTS = 10;
@@ -102,40 +98,18 @@ module.exports = {
                 );
             }
 
-            let cards;
-
             try {
-                cards = await Promise.all(
-                    fetched.map((item, index) =>
-                        buildCard({
-                            sock,
-                            buffer: item.buffer,
-                            index: index + 1,
-                            total: fetched.length,
-                            query,
-                            title: item.title,
-                            pinterestUrl
-                        })
-                    )
-                );
-            } catch (error) {
-                console.error(
-                    '[PINT BUILD CARDS]',
-                    error
-                );
-
-                return reply(
-                    'ⓘ Could not prepare the images for the carousel.'
-                );
-            }
-
-            try {
-                await sendCarousel({
+                await sendImageCarousel({
                     sock,
                     msg: m,
                     from: m.chat,
                     query,
-                    cards
+                    images: fetched,
+                    footerText: 'Cody AI · Pinterest Search ➲',
+                    headerTitle: '*Cody Pinterest search*',
+                    cardFooterText: 'Pinterest · CODY AI',
+                    buttonText: 'Open in Pinterest',
+                    buttonUrl: pinterestUrl
                 });
             } catch (error) {
                 console.error(
@@ -208,170 +182,6 @@ async function sendFallbackImages({
             await sleep(400);
         }
     }
-}
-
-async function sendCarousel({
-    sock,
-    msg,
-    from,
-    query,
-    cards
-}) {
-    if (
-        !proto?.Message?.InteractiveMessage?.CarouselMessage
-    ) {
-        throw new Error(
-            'CarouselMessage is not available in the installed plogme/Baileys build'
-        );
-    }
-
-    const interactiveMessage =
-        proto.Message.InteractiveMessage.fromObject({
-            body: {
-                text:
-                    `♲ *${query}*\n` +
-                    `Swipe through ${cards.length} results below.`
-            },
-
-            footer: {
-                text: 'Cody AI · Pinterest Search ➲'
-            },
-
-            header: {
-                title: '*Cody Pinterest search*',
-                hasMediaAttachment: false
-            },
-
-            carouselMessage:
-                proto.Message.InteractiveMessage.CarouselMessage.fromObject({
-                    cards
-                })
-        });
-
-    const wrapped = generateWAMessageFromContent(
-        from,
-        {
-            viewOnceMessage: {
-                message: {
-                    messageContextInfo: {
-                        deviceListMetadataVersion: 2,
-                        deviceListMetadata: {}
-                    },
-
-                    interactiveMessage
-                }
-            }
-        },
-        {
-            userJid: sock.user?.id,
-            quoted: msg
-        }
-    );
-
-    await sock.relayMessage(
-        from,
-        wrapped.message,
-        {
-            messageId: wrapped.key.id,
-            additionalNodes: nativeFlowBizNode()
-        }
-    );
-}
-
-async function buildCard({
-    sock,
-    buffer,
-    index,
-    total,
-    query,
-    title,
-    pinterestUrl
-}) {
-    const media = await prepareWAMessageMedia(
-        {
-            image: buffer
-        },
-        {
-            upload: sock.waUploadToServer
-        }
-    );
-
-    const imageMessage = media.imageMessage;
-
-    return {
-        header:
-            proto.Message.InteractiveMessage.Header.fromObject({
-                title: '',
-                hasMediaAttachment: true,
-                imageMessage
-            }),
-
-        body:
-            proto.Message.InteractiveMessage.Body.fromObject({
-                text:
-                    `☻ *${query}*\n` +
-                    `this is img ${index}/${total}` +
-                    (
-                        title
-                            ? `\n_${title.slice(0, 120)}_`
-                            : ''
-                    )
-            }),
-
-        footer:
-            proto.Message.InteractiveMessage.Footer.fromObject({
-                text: 'Pinterest · CODY AI'
-            }),
-
-        nativeFlowMessage:
-            proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-                buttons: [
-                    ctaUrl(
-                        'Open in Pinterest',
-                        pinterestUrl
-                    )
-                ]
-            })
-    };
-}
-
-function nativeFlowBizNode() {
-    return [
-        {
-            tag: 'biz',
-            attrs: {},
-            content: [
-                {
-                    tag: 'interactive',
-                    attrs: {
-                        type: 'native_flow',
-                        v: '1'
-                    },
-                    content: [
-                        {
-                            tag: 'native_flow',
-                            attrs: {
-                                v: '9',
-                                name: 'mixed'
-                            }
-                        }
-                    ]
-                }
-            ]
-        }
-    ];
-}
-
-function ctaUrl(displayText, url) {
-    return {
-        ['name']: 'cta_url',
-
-        buttonParamsJson: JSON.stringify({
-            display_text: displayText,
-            url,
-            merchant_url: url
-        })
-    };
 }
 
 async function fetchImage(url) {

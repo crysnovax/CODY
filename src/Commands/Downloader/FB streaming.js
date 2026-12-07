@@ -1,6 +1,6 @@
 'use strict';
 
-const { downloadFacebook } = require('../../Plugin/socialDl');
+const { downloadFacebook, sendDownloadedMedia } = require('../../Plugin/socialDl');
 
 function findUrl(text) {
     return String(text || '').match(/https?:\/\/[^\s]+(?:facebook\.com|fb\.watch)[^\s]*/i)?.[0]?.replace(/[)\]>.,;!?]+$/, '') || null;
@@ -24,13 +24,8 @@ module.exports = {
 
         await sock.sendMessage(m.chat, { react: { text: '📘', key: m.key } });
         try {
-            const { buffer, mimetype } = await downloadFacebook(url);
-            await sock.sendMessage(m.chat, {
-                video: buffer,
-                mimetype,
-                fileName: 'facebook_video.mp4',
-                caption: '📘 *Facebook Downloader*'
-            }, { quoted: m });
+            const media = await downloadFacebook(url);
+            await sendDownloadedMedia(sock, m, media, '📘 *Facebook Downloader*');
             await sock.sendMessage(m.chat, { react: { text: '✨', key: m.key } });
         } catch (error) {
             console.error('[FB STREAM ERROR]', error.message || error);

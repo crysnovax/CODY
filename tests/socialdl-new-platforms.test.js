@@ -5,6 +5,7 @@ const test = require('node:test');
 const { writeFile } = require('node:fs/promises');
 const { fromBuffer } = require('file-type');
 const socialDl = require('../src/Plugin/socialDl');
+const carouselMessage = require('../src/Plugin/socialDlCarousel');
 
 function loadWithStub(file, method, stub) {
     const commandPath = require.resolve(file);
@@ -39,6 +40,7 @@ test('new platform command URL parsers recognize their provider links', () => {
     const threads = require('../src/Commands/Downloader/threads');
     const rednote = require('../src/Commands/Downloader/rednote');
     const audiomack = require('../src/Commands/Downloader/audiomack');
+    const snapchat = require('../src/Commands/Downloader/snapchat');
     const appleSearch = require('../src/Commands/Search/applemusic');
     assert.equal(apple.name, 'applemusic');
     assert.equal(appleSearch.name, 'applemusicsearch');
@@ -46,6 +48,34 @@ test('new platform command URL parsers recognize their provider links', () => {
     assert.equal(threads.findUrl('https://www.threads.net/@user/post/abc'), 'https://www.threads.net/@user/post/abc');
     assert.equal(rednote.findUrl('https://www.xiaohongshu.com/explore/abc?xsec_token=x'), 'https://www.xiaohongshu.com/explore/abc?xsec_token=x');
     assert.equal(audiomack.findUrl('https://audiomack.com/user/song/test'), 'https://audiomack.com/user/song/test');
+    assert.equal(snapchat.name, 'snapchat');
+    assert.equal(snapchat.findUrl('download https://www.snapchat.com/spotlight/abc123?share_id=x.'), 'https://www.snapchat.com/spotlight/abc123?share_id=x');
+});
+
+test('Snapchat downloader resolves through social-dl and delegates delivery to the shared sender', async () => {
+    const commandPath = require.resolve('../src/Commands/Downloader/snapchat');
+    const originalDownload = socialDl.downloadUniversal;
+    const originalSender = socialDl.sendDownloadedMedia;
+    const url = 'https://www.snapchat.com/spotlight/abc123';
+    const media = { mediaType: 'photo', title: 'Snapchat story', images: [{ buffer: Buffer.from('snap-image'), mimetype: 'image/jpeg' }] };
+    const downloads = [];
+    const deliveries = [];
+    socialDl.downloadUniversal = async suppliedUrl => { downloads.push(suppliedUrl); return media; };
+    socialDl.sendDownloadedMedia = async (...args) => { deliveries.push(args); return { sent: 1, total: 1, failed: 0 }; };
+    delete require.cache[commandPath];
+    const command = require(commandPath);
+    const { sock } = mockSock();
+    try {
+        await command.execute(sock, { chat: 'chat', key: {} }, { args: [url], reply: async () => {} });
+        assert.deepEqual(downloads, [url]);
+        assert.equal(deliveries.length, 1);
+        assert.equal(deliveries[0][2], media);
+        assert.equal(deliveries[0][3], '👻 *Snapchat Downloader*');
+    } finally {
+        socialDl.downloadUniversal = originalDownload;
+        socialDl.sendDownloadedMedia = originalSender;
+        delete require.cache[commandPath];
+    }
 });
 
 test('Audiomack album extraction keeps public song links and excludes the album canonical slug', () => {
@@ -80,11 +110,15 @@ test('Apple Music downloader sends audio and identifies a preview fallback clear
     } finally { restore(); }
 });
 
-test('Threads and RedNote carousel handlers send every prepared image individually', async () => {
+test('Threads, RedNote, and Pinterest route multi-image posts through the shared carousel function', async () => {
     const images = [
         { buffer: Buffer.from('image-one'), mimetype: 'image/jpeg' },
         { buffer: Buffer.from('image-two'), mimetype: 'image/png' }
     ];
+    const originalCarousel = carouselMessage.sendImageCarousel;
+    const carouselCalls = [];
+    carouselMessage.sendImageCarousel = async options => { carouselCalls.push(options); return { key: { id: `carousel-${carouselCalls.length}` } }; };
+    try {
     for (const [file, provider, url] of [
         ['../src/Commands/Downloader/threads', 'threads', 'https://threads.net/@user/post/abc'],
         ['../src/Commands/Downloader/rednote', 'rednote', 'https://www.xiaohongshu.com/explore/abc'],
@@ -95,13 +129,15 @@ test('Threads and RedNote carousel handlers send every prepared image individual
         const replies = [];
         try {
             await command.execute(sock, { chat: 'chat', key: {} }, { args: [url], reply: async value => replies.push(value) });
-            const photos = sent.filter(([, payload]) => payload.image);
-            assert.equal(photos.length, 2);
-            assert.deepEqual(photos.map(([, payload]) => payload.image), images.map(item => item.buffer));
-            assert.match(photos[0][1].caption, /1\/2/);
-            assert.match(photos[1][1].caption, /2\/2/);
+            const call = carouselCalls.at(-1);
+            assert.deepEqual(call.images, images);
+            assert.equal(call.query, `${provider} post`);
+            assert.equal(sent.some(([, payload]) => payload.image), false);
             assert.deepEqual(replies, provider === 'pinterest' ? ['_*✪ Downloading Pinterest media...*_'] : []);
         } finally { restore(); }
+    }
+    } finally {
+        carouselMessage.sendImageCarousel = originalCarousel;
     }
 });
 
@@ -149,42 +185,78 @@ test('generic sender sends photo results as images instead of video buffers', as
     assert.equal(sent[0][1].video, undefined);
 });
 
-test('generic sender groups URL-backed carousel images into the WhatsApp album API', async () => {
-    let albumCall;
-    const sock = {
-        sendMessage: async () => { throw new Error('individual send should not be used'); },
-        sendAlbumMessage: async (...args) => { albumCall = args; return { key: { id: 'album-1' } }; }
-    };
+test('generic sender uses the shared pintsearch-style interactive carousel for multiple images', async () => {
     const images = [
         { buffer: Buffer.from('one'), mimetype: 'image/jpeg', url: 'https://cdn.example.com/one.jpg' },
         { buffer: Buffer.from('two'), mimetype: 'image/jpeg', url: 'https://cdn.example.com/two.jpg' }
     ];
-    const result = await socialDl.sendDownloadedMedia(sock, { chat: 'chat', key: {} }, {
-        mediaType: 'photo', title: 'Carousel', images
-    }, 'Threads');
-    assert.equal(result.album, true);
-    assert.equal(result.sent, 2);
-    assert.equal(albumCall[0], 'chat');
-    assert.equal(albumCall[1].length, 2);
-    assert.equal(albumCall[1][0].image.url, images[0].url);
-    assert.equal(albumCall[2].footer, 'Photo carousel · 2 images');
+    const originalCarousel = carouselMessage.sendImageCarousel;
+    let carouselCall;
+    carouselMessage.sendImageCarousel = async options => { carouselCall = options; };
+    try {
+        const result = await socialDl.sendDownloadedMedia({ sendMessage: async () => { throw new Error('separate images should not be sent'); } }, { chat: 'chat', key: {} }, {
+            mediaType: 'photo', title: 'Carousel', platform: 'threads', originalUrl: 'https://threads.net/@user/post/abc', images
+        }, 'Threads');
+        assert.equal(result.carousel, true);
+        assert.equal(result.sent, 2);
+        assert.equal(carouselCall.from, 'chat');
+        assert.deepEqual(carouselCall.images, images);
+        assert.equal(carouselCall.buttonUrl, 'https://threads.net/@user/post/abc');
+        assert.match(carouselCall.bodyText, /Swipe through 2 images below/);
+        assert.equal(carouselCall.cardFooterText, 'threads · CODY AI');
+    } finally { carouselMessage.sendImageCarousel = originalCarousel; }
 });
 
-test('TikTok downloader sends every carousel image rather than a video payload', async () => {
+test('TikTok downloader sends a multi-image result through the shared carousel sender', async () => {
     const images = [
         { buffer: Buffer.from('tiktok-image-one'), mimetype: 'image/jpeg' },
         { buffer: Buffer.from('tiktok-image-two'), mimetype: 'image/jpeg' }
     ];
     const { command, restore } = loadWithStub('../src/Commands/Downloader/Tikd', 'downloadTikTok', async () => ({ mediaType: 'photo', images, title: 'TikTok carousel' }));
+    const originalCarousel = carouselMessage.sendImageCarousel;
+    let carouselCall;
+    carouselMessage.sendImageCarousel = async options => { carouselCall = options; };
     const { sock, sent } = mockSock();
     const replies = [];
     try {
         await command.execute(sock, { chat: 'chat', key: {} }, { args: ['https://www.tiktok.com/@user/photo/123'], reply: async value => replies.push(value) });
-        const photos = sent.filter(([, payload]) => payload.image);
-        assert.equal(photos.length, 2);
+        assert.deepEqual(carouselCall.images, images);
+        assert.equal(sent.some(([, payload]) => payload.image), false);
         assert.equal(sent.some(([, payload]) => payload.video), false);
         assert.deepEqual(replies, []);
-    } finally { restore(); }
+    } finally { restore(); carouselMessage.sendImageCarousel = originalCarousel; }
+});
+
+test('CapCut, X, and the alternate Facebook downloader delegate photo results to the shared media sender', async () => {
+    const commands = [
+        ['../src/Commands/Downloader/Capcut', 'downloadUniversal', 'https://www.capcut.com/t/abc', '⬇️ *CapCut Downloader*'],
+        ['../src/Commands/Downloader/X', 'downloadUniversal', 'https://x.com/user/status/123', '⬇️ *X/Twitter Downloader*'],
+        ['../src/Commands/Downloader/FB streaming', 'downloadFacebook', 'https://www.facebook.com/reel/123', '📘 *Facebook Downloader*']
+    ];
+    const images = [{ buffer: Buffer.from('photo-one'), mimetype: 'image/jpeg' }, { buffer: Buffer.from('photo-two'), mimetype: 'image/png' }];
+    for (const [file, downloadMethod, url, caption] of commands) {
+        const originalDownload = socialDl[downloadMethod];
+        const originalSender = socialDl.sendDownloadedMedia;
+        const downloaded = [];
+        socialDl[downloadMethod] = async suppliedUrl => { downloaded.push(suppliedUrl); return { mediaType: 'photo', images }; };
+        const delivered = [];
+        socialDl.sendDownloadedMedia = async (...args) => { delivered.push(args); return { sent: 2, total: 2, failed: 0, carousel: true }; };
+        const commandPath = require.resolve(file);
+        delete require.cache[commandPath];
+        const command = require(commandPath);
+        const { sock } = mockSock();
+        try {
+            await command.execute(sock, { chat: 'chat', key: {} }, { args: [url], reply: async () => {} });
+            assert.deepEqual(downloaded, [url]);
+            assert.equal(delivered.length, 1);
+            assert.equal(delivered[0][2].mediaType, 'photo');
+            assert.equal(delivered[0][3], caption);
+        } finally {
+            socialDl[downloadMethod] = originalDownload;
+            socialDl.sendDownloadedMedia = originalSender;
+            delete require.cache[commandPath];
+        }
+    }
 });
 
 const shortDramaCommands = [

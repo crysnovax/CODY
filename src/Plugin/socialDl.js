@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { mkdir, readFile, stat, unlink, writeFile } = require('node:fs/promises');
 const { fromBuffer } = require('file-type');
+const carouselMessage = require('./socialDlCarousel');
 
 let socialDlPromise;
 const MAX_GALLERY_IMAGES = 10;
@@ -138,7 +139,8 @@ async function downloadPhotoGallery(info, url) {
         platform: info.platform || 'social media',
         totalImages: urls.length,
         skippedImages: urls.length - images.length,
-        thumbnail: info.thumbnail || null
+        thumbnail: info.thumbnail || null,
+        originalUrl: info.originalUrl || url
     };
 }
 
@@ -285,6 +287,26 @@ async function downloadAudiomack(url) {
 
 async function sendDownloadedMedia(sock, m, media, caption = '⬇️ *Social Downloader*') {
     if (media?.mediaType === 'photo' && Array.isArray(media.images)) {
+        if (media.images.length > 1) {
+            try {
+                await sendImageCarousel({
+                    sock,
+                    msg: m,
+                    from: m.chat,
+                    query: media.title || caption,
+                    images: media.images,
+                    bodyText: `${caption}${media.title ? `\n${media.title}` : ''}\nSwipe through ${media.images.length} images below.`,
+                    footerText: 'Cody AI · Social Downloader ➲',
+                    headerTitle: '*Cody AI Social Downloader*',
+                    cardFooterText: `${media.platform || 'Social'} · CODY AI`,
+                    buttonText: 'Open source',
+                    buttonUrl: media.originalUrl || media.sourceUrl
+                });
+                return { sent: media.images.length, total: media.images.length, failed: 0, album: true, carousel: true };
+            } catch (error) {
+                console.warn('[SOCIAL-DL CAROUSEL FALLBACK]', error.message);
+            }
+        }
         if (media.images.length > 1 && typeof sock.sendAlbumMessage === 'function' && media.images.every(image => image.url)) {
             try {
                 const items = media.images.map(image => ({
@@ -333,6 +355,10 @@ async function sendDownloadedMedia(sock, m, media, caption = '⬇️ *Social Dow
     return { sent: 1, total: 1, failed: 0 };
 }
 
+async function sendImageCarousel(options) {
+    return carouselMessage.sendImageCarousel(options);
+}
+
 module.exports = {
     loadSocialDl,
     downloadYouTube,
@@ -346,6 +372,7 @@ module.exports = {
     extractAudiomackTrackUrls,
     downloadImageBuffer,
     sendDownloadedMedia,
+    sendImageCarousel,
     saveToBuffer,
     safeDownloadError,
     isExpectedMediaType,
