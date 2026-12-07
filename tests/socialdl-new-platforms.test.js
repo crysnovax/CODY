@@ -188,7 +188,7 @@ test('generic sender sends photo results as images instead of video buffers', as
 
 test('generic sender sends downloaded MP4s with the interactive provider and username card', async () => {
     const message = { chat: 'chat', key: { id: 'quoted-video' } };
-    const media = { buffer: Buffer.from('mp4-bytes'), mimetype: 'video/mp4', mediaType: 'video', author: '@creator' };
+    const media = { buffer: Buffer.from('mp4-bytes'), mimetype: 'video/mp4', mediaType: 'video', author: 'creator' };
     const calls = [];
     const sock = {
         sendInteractiveContactCard: async (...args) => { calls.push(args); return { key: { id: 'interactive-video' } }; },
@@ -202,7 +202,7 @@ test('generic sender sends downloaded MP4s with the interactive provider and use
         title: 'ⓘ TikTok',
         body: '@creator',
         video: media.buffer,
-        footer: 'Cody AI ⚉ • crysnova.com',
+        footer: 'Cody AI ⚉ • crysnovax.com',
         buttonParams: {
             signup_id: 'test-signup-001',
             subscription_timestamp: '1793181029',
@@ -210,6 +210,16 @@ test('generic sender sends downloaded MP4s with the interactive provider and use
         }
     });
     assert.deepEqual(calls[0][2], { quoted: message });
+});
+
+test('interactive downloader video does not duplicate an existing @ prefix', async () => {
+    let card;
+    const sock = { sendInteractiveContactCard: async (_chat, content) => { card = content; } };
+    await socialDl.sendInteractiveDownloaderVideo(sock, { chat: 'chat' }, {
+        buffer: Buffer.from('mp4-bytes'), author: '@creator'
+    }, { provider: 'TikTok' });
+    assert.equal(card.body, '@creator');
+    assert.equal(card.footer, 'Cody AI ⚉ • crysnovax.com');
 });
 
 test('YouTube URL downloader delegates MP4 delivery to the shared sender', async () => {

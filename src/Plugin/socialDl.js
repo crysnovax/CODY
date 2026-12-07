@@ -342,10 +342,13 @@ function providerDisplayName(provider, caption) {
 
 function creatorDisplayName(media, explicitUsername) {
     const creator = explicitUsername || media?.author || media?.username || media?.uploader;
+    let value = creator;
     if (creator && typeof creator === 'object') {
-        return String(creator.username || creator.handle || creator.name || creator.id || 'Unknown').trim();
+        value = creator.username || creator.handle || creator.name || creator.id;
     }
-    return String(creator || 'Unknown').trim();
+    const username = String(value || '').trim();
+    if (!username) return 'Unknown';
+    return username === 'Unknown' || username.startsWith('@') ? username : `@${username}`;
 }
 
 async function sendInteractiveDownloaderVideo(sock, m, media, { provider, username } = {}) {
@@ -357,7 +360,7 @@ async function sendInteractiveDownloaderVideo(sock, m, media, { provider, userna
         title: `ⓘ ${providerDisplayName(provider || media.platform, 'Social Downloader')}`,
         body: creatorDisplayName(media, username),
         video: media.buffer,
-        footer: 'Cody AI ⚉ • crysnova.com',
+        footer: 'Cody AI ⚉ • crysnovax.com',
         buttonParams: {
             signup_id: 'test-signup-001',
             subscription_timestamp: '1793181029',
