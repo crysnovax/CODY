@@ -231,6 +231,10 @@ test('python command lists bridge helpers and Plogme payload fields', async () =
     assert.match(replies[0], /sock\.sendPlogmeMessage/);
     assert.match(replies[0], /sections.*table.*list/s);
     assert.match(replies[0], /send_plogme/);
+    assert.match(replies[0], /image.*video.*audio.*document/s);
+    assert.match(replies[0], /richTable.*tables.*reminderMetadata/s);
+    assert.match(replies[0], /verificationMetadata.*imageUrl.*videoUrl/s);
+    assert.match(replies[0], /a2ui.*calendarWidget.*embeddedScreen/s);
 });
 
 test('python command rejects arbitrary Python text', async () => {

@@ -24,7 +24,16 @@ module.exports = {
                 '│ • send_message(chat, payload)\n' +
                 '│ • reply(text)\n' +
                 '│\n' +
-                '│ *Plogme / rich helpers:*\n' +
+                '│ *Native payload types:*\n' +
+                '│ text · image · video · audio · document · sticker\n' +
+                '│ location · contacts · poll · event · product · catalog\n' +
+                '│ buttons · nativeFlow · templateButtons · listMessage\n' +
+                '│ reaction · mentions · contextInfo · edit · edited\n' +
+                '│ livePhoto · photoLive · pairedMedia · chatTheme\n' +
+                '│ music · musicMessage · requestLocation · pollAddOption\n' +
+                '│ paymentDetails · vpcRequest · groupRootKeyRequest\n' +
+                '│\n' +
+                '│ *Plogme / AIRich helpers:*\n' +
                 '│ • send_plogme(chat, payload, options)\n' +
                 '│ • send_rich_ai(chat, payload, options)\n' +
                 '│ • send_new_rich_media(chat, payload, options)\n' +
@@ -36,11 +45,20 @@ module.exports = {
                 '│ • sock.sendNewRichMedia(chat, payload)\n' +
                 '│\n' +
                 '│ *Plogme payload fields:*\n' +
-                '│ sections · table · list · codeBlock · latex\n' +
-                '│ plain · text · gridImage · inlineImage · dynamic\n' +
-                '│ map · contentItems · richLabel · richLabels\n' +
-                '│ suggestedPrompt · a2ui · calendarWidget\n' +
-                '│ embeddedScreen · embeddedScreens\n' +
+                '│ sections · table · richTable · tables · list · codeBlock\n' +
+                '│ latex · plain · text · gridImage · inlineImage · dynamic\n' +
+                '│ map · contentItems · richResponse · richLabel · richLabels\n' +
+                '│ suggestedPrompt · suggested · a2ui · calendarWidget\n' +
+                '│ embeddedScreen · embeddedScreens · reminderMetadata\n' +
+                '│\n' +
+                '│ *Rich media fields:*\n' +
+                '│ title · tabHeader · media · tabs · trustedSources\n' +
+                '│ verificationMetadata · imageUrl · videoUrl · reelsUrl\n' +
+                '│ thumbnailUrl · mimeType · width · height · duration\n' +
+                '│\n' +
+                '│ *Section types:*\n' +
+                '│ table · list · codeBlock · latex · plain/text\n' +
+                '│ gridImage · inlineImage · dynamic · map · contentItems\n' +
                 '│\n' +
                 '│ Example:\n' +
                 '│ ~send_plogme(chat, {"sections": [{"type": "plain", "text": "Hello"}]})\n' +
