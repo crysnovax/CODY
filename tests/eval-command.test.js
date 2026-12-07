@@ -218,6 +218,21 @@ test('python command only accepts on/off and persists the Python toggle', async 
     assert.match(replies[0], /PYTHON ENABLED/);
 });
 
+test('python command lists bridge helpers and Plogme payload fields', async () => {
+    const replies = [];
+
+    await pythonCommand.execute({}, {}, {
+        args: ['list'],
+        reply: async text => replies.push(String(text)),
+        prefix: '.'
+    });
+
+    assert.match(replies[0], /send_message\(chat, payload\)/);
+    assert.match(replies[0], /sock\.sendPlogmeMessage/);
+    assert.match(replies[0], /sections.*table.*list/s);
+    assert.match(replies[0], /send_plogme/);
+});
+
 test('python command rejects arbitrary Python text', async () => {
     const replies = [];
 
