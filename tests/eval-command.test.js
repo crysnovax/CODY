@@ -94,6 +94,28 @@ send_message(chat, {"location": {"degreesLatitude": 1, "degreesLongitude": 2}})`
     assert.equal(context.replies.length, 0);
 });
 
+test('raw Python bridge constructs and dispatches Plogme rich payloads', async () => {
+    const context = createContext(
+        `send_plogme(chat, {"sections": [{"type": "plain", "text": "Plogme hello"}]}, {"renderRichResponse": True})
+sock.sendPlogmeMessage(chat, {"richLabel": {"text": "Raw label", "variant": "success"}})
+sock.sendRichAIResponse(chat, {"table": {"title": "Stats", "headers": ["Name"], "rows": [["CODY"]]}})`,
+        { command: 'raw-python' }
+    );
+    const plogmeCalls = [];
+    const richCalls = [];
+    context.sock.sendPlogmeMessage = async (...args) => plogmeCalls.push(args);
+    context.sock.sendRichAIResponse = async (...args) => richCalls.push(args);
+
+    await evalCommand.execute(context.sock, context.message, context);
+
+    assert.deepEqual(plogmeCalls[0][0], context.message.chat);
+    assert.deepEqual(plogmeCalls[0][1].sections[0], { type: 'plain', text: 'Plogme hello' });
+    assert.deepEqual(plogmeCalls[0][3], { renderRichResponse: true });
+    assert.deepEqual(plogmeCalls[1][1].richLabel, { text: 'Raw label', variant: 'success' });
+    assert.deepEqual(richCalls[0][1].table.rows, [['CODY']]);
+    assert.equal(context.replies.length, 0);
+});
+
 test('eval control only accepts on/off and enables the raw trigger', async t => {
     t.after(() => executionToggle.setEnabled('eval', false));
     const context = createContext('on', { command: 'eval', args: ['on'] });

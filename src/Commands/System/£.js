@@ -73,10 +73,34 @@ def send_message(chat, payload):
         payload = {"text": str(payload)}
     _cody_action("send_message", chat=str(chat), payload=payload)
 
+def send_plogme(chat, payload, options=None):
+    _cody_action("send_plogme", chat=str(chat), payload=payload if isinstance(payload, dict) else {}, options=options or {})
+
+def send_rich_ai(chat, payload, options=None):
+    _cody_action("send_rich_ai", chat=str(chat), payload=payload if isinstance(payload, dict) else {}, options=options or {})
+
+def send_new_rich_media(chat, payload, options=None):
+    _cody_action("send_new_rich_media", chat=str(chat), payload=payload if isinstance(payload, dict) else {}, options=options or {})
+
 def reply(text):
     _cody_action("reply", text=str(text))
 
+class _CodySock:
+    def sendMessage(self, chat, payload, options=None):
+        send_message(chat, payload)
+
+    def sendPlogmeMessage(self, chat, payload, quoted=None, options=None):
+        send_plogme(chat, payload, options)
+
+    def sendRichAIResponse(self, chat, payload, quoted=None, options=None):
+        send_rich_ai(chat, payload, options)
+
+    def sendNewRichMedia(self, chat, payload, quoted=None, options=None):
+        send_new_rich_media(chat, payload, options)
+
 chat = ${JSON.stringify(m.chat)}
+sock = _CodySock()
+m = type("_CodyMessage", (), {"chat": chat})()
 _user_code = sys.stdin.read()
 exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
 `;
@@ -101,6 +125,22 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                             }
                             await sock.sendMessage(action.chat, payload, { quoted: m });
                             actionCount++;
+                        } else if (['send_plogme', 'send_rich_ai', 'send_new_rich_media'].includes(action.action) &&
+                                   action.chat && action.payload && typeof action.payload === 'object' &&
+                                   !Array.isArray(action.payload)) {
+                            const options = action.options && typeof action.options === 'object' && !Array.isArray(action.options)
+                                ? action.options
+                                : {};
+                            if (action.action === 'send_plogme' && typeof sock.sendPlogmeMessage === 'function') {
+                                await sock.sendPlogmeMessage(action.chat, action.payload, m, options);
+                                actionCount++;
+                            } else if (action.action === 'send_rich_ai' && typeof sock.sendRichAIResponse === 'function') {
+                                await sock.sendRichAIResponse(action.chat, action.payload, m, options);
+                                actionCount++;
+                            } else if (action.action === 'send_new_rich_media' && typeof sock.sendNewRichMedia === 'function') {
+                                await sock.sendNewRichMedia(action.chat, action.payload, m, options);
+                                actionCount++;
+                            }
                         } else if (action.action === 'reply' && typeof action.text === 'string') {
                             await reply(action.text);
                             actionCount++;
