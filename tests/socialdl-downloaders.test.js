@@ -34,26 +34,31 @@ test('Facebook and Instagram commands expose clean URL extraction', () => {
 test('YouTube commands send buffers returned by social-dl', async () => {
     const original = socialDl.downloadYouTube;
     const calls = [];
+    const cards = [];
+    const sent = [];
+    const sock = {
+        sendMessage: async (...args) => sent.push(args),
+        sendInteractiveContactCard: async (...args) => { cards.push(args); return { key: { id: `card-${cards.length}` } }; }
+    };
     socialDl.downloadYouTube = async (url, options = {}) => {
         calls.push({ url, options });
         return { buffer: Buffer.from(options.audioOnly ? 'audio' : 'video'), mimetype: options.audioOnly ? 'audio/mp4' : 'video/mp4' };
     };
     try {
-        const sentVideo = [];
-        await youtube.sendFromSocialDl({ sendMessage: async (...args) => sentVideo.push(args) }, { chat: 'x' }, 'https://youtu.be/abc12345678');
-        assert.deepEqual(sentVideo[0][1].video, Buffer.from('video'));
+        const message = { chat: 'x', key: {} };
+        await youtube.sendFromSocialDl(sock, message, 'https://youtu.be/abc12345678');
+        assert.deepEqual(cards[0][1].video, Buffer.from('video'));
+        assert.equal(cards[0][1].title, 'ⓘ YouTube');
 
-        const sentAudio = [];
-        await youtube.sendFromSocialDl({ sendMessage: async (...args) => sentAudio.push(args) }, { chat: 'x' }, 'https://youtu.be/abc12345678', true);
-        assert.deepEqual(sentAudio[0][1].audio, Buffer.from('audio'));
+        await youtube.sendFromSocialDl(sock, message, 'https://youtu.be/abc12345678', true);
+        assert.deepEqual(sent[0][1].audio, Buffer.from('audio'));
 
-        const sentStream = [];
-        await youtubeStream.execute({ sendMessage: async (...args) => sentStream.push(args) }, { chat: 'x', key: {} }, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
-        assert.deepEqual(sentStream[0][1].video, Buffer.from('video'));
+        await youtubeStream.execute(sock, message, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
+        assert.deepEqual(cards[1][1].video, Buffer.from('video'));
 
-        const sentYtAudio = [];
-        await youtubeAudio.execute({ sendPresenceUpdate: async () => {}, sendMessage: async (...args) => sentYtAudio.push(args) }, { chat: 'x', key: {} }, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
-        assert.deepEqual(sentYtAudio[0][1].audio, Buffer.from('audio'));
+        await youtubeAudio.execute({ ...sock, sendPresenceUpdate: async () => {} }, message, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
+        assert.deepEqual(sent[1][1].audio, Buffer.from('audio'));
+        assert.equal(cards.length, 2);
         assert.equal(calls.length, 4);
     } finally {
         socialDl.downloadYouTube = original;
@@ -72,17 +77,22 @@ test('TikTok commands send the buffer returned by social-dl', async () => {
     };
     try {
         const sent = [];
+        const cards = [];
         const sock = {
             sendMessage: async (...args) => {
                 sent.push(args);
                 return { key: { id: 'progress' } };
-            }
+            },
+            sendInteractiveContactCard: async (...args) => { cards.push(args); return { key: { id: `card-${cards.length}` } }; }
         };
         await tiktok.execute(sock, { chat: 'x', key: {} }, { args: ['https://www.tiktok.com/@user/video/123456789'], reply: async () => {} });
         await ttld.execute(sock, { chat: 'x', key: {} }, { args: ['https://www.tiktok.com/@user/video/123456789'], prefix: '.', reply: async () => {} });
         assert.equal(calls.length, 2);
-        assert.equal(sent.filter(args => args[1]?.video).length, 2);
-        assert.deepEqual(sent.find(args => args[1]?.video)[1].video, Buffer.from('tiktok-video'));
+        assert.equal(sent.filter(args => args[1]?.video).length, 0);
+        assert.equal(cards.length, 2);
+        assert.ok(cards.every(args => Buffer.isBuffer(args[1]?.video)));
+        assert.ok(cards.every(args => args[1].title === 'ⓘ TikTok'));
+        assert.deepEqual(cards[0][1].video, Buffer.from('tiktok-video'));
     } finally {
         socialDl.downloadTikTok = original;
     }

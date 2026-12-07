@@ -15,12 +15,20 @@ function fileNameFor(ext, title = 'YouTube Media') {
 }
 
 async function sendFromSocialDl(sock, m, url, asAudio = false) {
-    const { buffer, mimetype, extension } = await socialDl.downloadYouTube(url, { audioOnly: asAudio });
-    await sock.sendMessage(m.chat, {
-        [asAudio ? 'audio' : 'video']: buffer,
-        mimetype,
-        fileName: fileNameFor(extension || (asAudio ? 'mp3' : 'mp4'))
-    }, { quoted: m });
+    const media = await socialDl.downloadYouTube(url, { audioOnly: asAudio });
+    if (asAudio) {
+        await sock.sendMessage(m.chat, {
+            audio: media.buffer,
+            mimetype: media.mimetype,
+            fileName: fileNameFor(media.extension || 'mp3')
+        }, { quoted: m });
+        return true;
+    }
+    await socialDl.sendDownloadedMedia(sock, m, {
+        ...media,
+        platform: media.platform || 'youtube',
+        originalUrl: media.originalUrl || url
+    }, '🎬 *YouTube Downloader*');
     return true;
 }
 

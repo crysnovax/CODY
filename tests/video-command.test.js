@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const commandPath = path.resolve(__dirname, '../src/Commands/Downloader/Video.js');
 const originalLoad = Module._load;
-const calls = { searches: [], downloads: [] };
+const calls = { searches: [], downloads: [], deliveries: [] };
 
 Module._load = function (request, parent, isMain) {
     if (request === 'yt-search' && parent?.filename === commandPath) {
@@ -26,7 +26,8 @@ Module._load = function (request, parent, isMain) {
             downloadYouTube: async url => {
                 calls.downloads.push(url);
                 return { buffer: Buffer.from('video-bytes'), mimetype: 'video/mp4' };
-            }
+            },
+            sendDownloadedMedia: async (...args) => { calls.deliveries.push(args); return { sent: 1, total: 1, failed: 0, interactive: true }; }
         };
     }
     return originalLoad.call(this, request, parent, isMain);
@@ -40,9 +41,10 @@ try {
     Module._load = originalLoad;
 }
 
-test('.video searches a plain-text query and sends the social-dl video buffer', async () => {
+test('.video searches a plain-text query and routes MP4 through the interactive sender', async () => {
     calls.searches.length = 0;
     calls.downloads.length = 0;
+    calls.deliveries.length = 0;
     const sent = [];
     const replies = [];
     const message = { chat: 'chat@s.whatsapp.net', key: { id: 'command' } };
@@ -61,11 +63,19 @@ test('.video searches a plain-text query and sends the social-dl video buffer', 
 
     assert.deepEqual(calls.searches, ['How to deploy Cody AI']);
     assert.deepEqual(calls.downloads, ['https://www.youtube.com/watch?v=deploy-cody']);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].chat, message.chat);
-    assert.deepEqual(sent[0].payload.video, Buffer.from('video-bytes'));
-    assert.equal(sent[0].payload.mimetype, 'video/mp4');
-    assert.match(sent[0].payload.caption, /@cody/);
-    assert.deepEqual(sent[0].options, { quoted: message });
+    assert.equal(sent.length, 0);
+    assert.equal(calls.deliveries.length, 1);
+    assert.equal(calls.deliveries[0][0], sock);
+    assert.equal(calls.deliveries[0][1], message);
+    assert.deepEqual(calls.deliveries[0][2], {
+        buffer: Buffer.from('video-bytes'),
+        mimetype: 'video/mp4',
+        mediaType: 'video',
+        title: 'How to deploy Cody AI',
+        author: '@cody',
+        platform: 'youtube',
+        originalUrl: 'https://www.youtube.com/watch?v=deploy-cody'
+    });
+    assert.equal(calls.deliveries[0][3], '🎬 *YouTube Downloader*');
     assert.deepEqual(replies, []);
 });

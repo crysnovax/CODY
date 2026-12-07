@@ -30,7 +30,8 @@ function mockSock() {
         sent,
         sock: {
             sendPresenceUpdate: async () => {},
-            sendMessage: async (...args) => { sent.push(args); return { key: { id: `sent-${sent.length}` } }; }
+            sendMessage: async (...args) => { sent.push(args); return { key: { id: `sent-${sent.length}` } }; },
+            sendInteractiveContactCard: async (...args) => { sent.push(args); return { key: { id: `card-${sent.length}` } }; }
         }
     };
 }
@@ -185,6 +186,63 @@ test('generic sender sends photo results as images instead of video buffers', as
     assert.equal(sent[0][1].video, undefined);
 });
 
+test('generic sender sends downloaded MP4s with the interactive provider and username card', async () => {
+    const message = { chat: 'chat', key: { id: 'quoted-video' } };
+    const media = { buffer: Buffer.from('mp4-bytes'), mimetype: 'video/mp4', mediaType: 'video', author: '@creator' };
+    const calls = [];
+    const sock = {
+        sendInteractiveContactCard: async (...args) => { calls.push(args); return { key: { id: 'interactive-video' } }; },
+        sendMessage: async () => { throw new Error('MP4 should use the interactive contact card'); }
+    };
+    const result = await socialDl.sendDownloadedMedia(sock, message, media, '🎵 *TikTok Downloader*');
+    assert.deepEqual(result, { sent: 1, total: 1, failed: 0, interactive: true });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], message.chat);
+    assert.deepEqual(calls[0][1], {
+        title: 'ⓘ TikTok',
+        body: '@creator',
+        video: media.buffer,
+        footer: 'Cody AI ⚉ • crysnova.com',
+        buttonParams: {
+            signup_id: 'test-signup-001',
+            subscription_timestamp: '1793181029',
+            promo_code: 'TEST_ONLY'
+        }
+    });
+    assert.deepEqual(calls[0][2], { quoted: message });
+});
+
+test('YouTube URL downloader delegates MP4 delivery to the shared sender', async () => {
+    const commandPath = require.resolve('../src/Commands/Downloader/Stream YouTube');
+    const originalDownload = socialDl.downloadYouTube;
+    const originalSender = socialDl.sendDownloadedMedia;
+    const url = 'https://youtu.be/abc12345678';
+    const media = { buffer: Buffer.from('youtube-mp4'), mimetype: 'video/mp4', author: '@channel' };
+    const downloads = [];
+    const deliveries = [];
+    const replies = [];
+    socialDl.downloadYouTube = async suppliedUrl => { downloads.push(suppliedUrl); return media; };
+    socialDl.sendDownloadedMedia = async (...args) => { deliveries.push(args); return { sent: 1, total: 1, failed: 0, interactive: true }; };
+    delete require.cache[commandPath];
+    const command = require(commandPath);
+    const sock = {};
+    const message = { chat: 'chat', key: { id: 'youtube-request' } };
+    try {
+        await command.execute(sock, message, { args: [url], reply: async text => replies.push(text) });
+        assert.deepEqual(downloads, [url]);
+        assert.equal(deliveries.length, 1);
+        assert.equal(deliveries[0][0], sock);
+        assert.equal(deliveries[0][1], message);
+        assert.deepEqual(deliveries[0][2], { ...media, platform: 'youtube', originalUrl: url });
+        assert.equal(deliveries[0][3], '🎬 *YouTube Downloader*');
+        assert.deepEqual(replies, ['✪ _*Downloading YouTube video...*_']);
+    } finally {
+        socialDl.downloadYouTube = originalDownload;
+        socialDl.sendDownloadedMedia = originalSender;
+        delete require.cache[commandPath];
+    }
+});
+
 test('generic sender uses the shared pintsearch-style interactive carousel for multiple images', async () => {
     const images = [
         { buffer: Buffer.from('one'), mimetype: 'image/jpeg', url: 'https://cdn.example.com/one.jpg' },
@@ -287,16 +345,17 @@ test('new social-dl platform commands use universal save and deliver video media
         const { command, restore } = loadWithStub(`../src/Commands/Downloader/${name}`, 'downloadUniversal', async (suppliedUrl, options) => {
             assert.equal(suppliedUrl, url);
             assert.deepEqual(options, { quality: 'best', lan: 'en' });
-            return { buffer: Buffer.from(`${name}-video`), title: `${label} episode`, platform: name === 'reelshort' ? 'anydrama' : name, mimetype: 'video/mp4', extension: 'mp4', mediaType: 'video' };
+            return { buffer: Buffer.from(`${name}-video`), title: `${label} episode`, author: `@${name}`, platform: name === 'reelshort' ? 'anydrama' : name, mimetype: 'video/mp4', extension: 'mp4', mediaType: 'video' };
         });
         const { sock, sent } = mockSock();
         const replies = [];
         try {
             await command.execute(sock, { chat: 'chat', key: {} }, { args: [url, '--best', '--lan', 'en'], reply: async value => replies.push(value) });
             const video = sent.find(([, payload]) => payload.video);
-            assert.ok(video, `${name} should send a video payload`);
+            assert.ok(video, `${name} should send an interactive video payload`);
             assert.deepEqual(video[1].video, Buffer.from(`${name}-video`));
-            assert.match(video[1].caption, new RegExp(`${label} Downloader`));
+            assert.equal(video[1].title, `ⓘ ${name === 'reelshort' ? 'AnyDrama' : label}`);
+            assert.equal(video[1].body, `@${name}`);
             assert.deepEqual(replies, []);
         } finally { restore(); }
     }

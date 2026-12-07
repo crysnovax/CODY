@@ -1,5 +1,5 @@
 const yts = require('yt-search');
-const { downloadYouTube } = require('../../Plugin/socialDl');
+const { downloadYouTube, sendDownloadedMedia } = require('../../Plugin/socialDl');
 
 module.exports = {
     name: 'video',
@@ -26,12 +26,15 @@ module.exports = {
             const { buffer, mimetype } = await downloadYouTube(videoUrl);
             if (!buffer?.length) throw new Error('social-dl returned an empty video.');
             const channelHandle = extractChannelHandle(vid.author);
-            await sock.sendMessage(m.chat, {
-                video: buffer,
+            await sendDownloadedMedia(sock, m, {
+                buffer,
                 mimetype: mimetype || 'video/mp4',
-                fileName: 'youtube_video.mp4',
-                caption: `☕︎ ${channelHandle} — ${vid.timestamp}`
-            }, { quoted: m });
+                mediaType: 'video',
+                title: vid.title || '',
+                author: channelHandle,
+                platform: 'youtube',
+                originalUrl: videoUrl
+            }, '🎬 *YouTube Downloader*');
             await react('🐾');
         } catch (err) {
             console.error('[VIDEO SOCIAL-DL]', err?.stack || err);

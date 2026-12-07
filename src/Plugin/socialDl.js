@@ -147,8 +147,22 @@ async function downloadPhotoGallery(info, url) {
 async function downloadYouTube(url, { audioOnly = false } = {}) {
     const socialDl = await loadSocialDl();
     const type = audioOnly ? { extension: 'mp3', audio: true } : { extension: 'mp4', audio: false };
+    let info = {};
+    if (!audioOnly) {
+        try { info = await socialDl.universalDl(url, { audioOnly }); }
+        catch (error) { console.warn('[SOCIAL-DL VIDEO METADATA]', error.message); }
+    }
     const buffer = await saveToBuffer(file => socialDl.universalSave(url, file, { audioOnly }), type);
-    return { buffer, title: undefined, mimetype: audioOnly ? 'audio/mpeg' : 'video/mp4', extension: type.extension, mediaType: audioOnly ? 'audio' : 'video' };
+    return {
+        buffer,
+        title: info?.title || '',
+        author: info?.author || info?.username || info?.uploader || '',
+        platform: info?.platform || 'youtube',
+        originalUrl: url,
+        mimetype: audioOnly ? 'audio/mpeg' : 'video/mp4',
+        extension: type.extension,
+        mediaType: audioOnly ? 'audio' : 'video'
+    };
 }
 
 function universalOutputExtension(info, isAudio = false) {
@@ -186,8 +200,9 @@ async function downloadUniversal(url, { audioOnly = false, noWatermark = false, 
     return {
         buffer,
         title: info?.title || '',
-        author: info?.author || info?.artist || '',
+        author: info?.author || info?.username || info?.uploader || info?.artist || '',
         platform: info?.platform || 'social media',
+        originalUrl: info?.originalUrl || url,
         thumbnail: info?.thumbnail || null,
         isPreviewFallback: info?.isPreviewFallback === true,
         audioSource: info?.audioSource || null,
@@ -208,7 +223,16 @@ async function downloadInstagram(url, format = 'mp4') {
     const audio = format === 'mp3';
     const extension = audio ? 'mp3' : 'mp4';
     const buffer = await saveToBuffer(file => socialDl.instagramSave(url, file), { extension, audio });
-    return { buffer, mimetype: audio ? 'audio/mpeg' : 'video/mp4', extension, mediaType: audio ? 'audio' : 'video' };
+    return {
+        buffer,
+        title: info?.title || '',
+        author: info?.author || info?.username || info?.uploader || '',
+        platform: info?.platform || 'instagram',
+        originalUrl: url,
+        mimetype: audio ? 'audio/mpeg' : 'video/mp4',
+        extension,
+        mediaType: audio ? 'audio' : 'video'
+    };
 }
 
 async function downloadFacebook(url, format = 'mp4') {
@@ -218,7 +242,16 @@ async function downloadFacebook(url, format = 'mp4') {
     const audio = format === 'mp3';
     const extension = audio ? 'mp3' : 'mp4';
     const buffer = await saveToBuffer(file => socialDl.facebookSave(url, file), { extension, audio });
-    return { buffer, mimetype: audio ? 'audio/mpeg' : 'video/mp4', extension, mediaType: audio ? 'audio' : 'video' };
+    return {
+        buffer,
+        title: info?.title || '',
+        author: info?.author || info?.username || info?.uploader || '',
+        platform: info?.platform || 'facebook',
+        originalUrl: url,
+        mimetype: audio ? 'audio/mpeg' : 'video/mp4',
+        extension,
+        mediaType: audio ? 'audio' : 'video'
+    };
 }
 
 async function downloadSpotify(url) {
@@ -283,6 +316,54 @@ async function downloadAudiomack(url) {
     }
     if (!tracks.length) throw new Error('AUDIOMACK_ALBUM_NO_DOWNLOADABLE_TRACKS');
     return { mediaType: 'audio-album', title: 'Audiomack album', albumUrl: url, tracks, totalTracks: trackUrls.length, failedTracks: failures.length };
+}
+
+function providerDisplayName(provider, caption) {
+    const clean = value => String(value || '').split('\n')[0]
+        .replace(/\*/g, '')
+        .replace(/\bDownloader\b/i, '')
+        .replace(/[^\p{L}\p{N}\s&/-]/gu, ' ')
+        .trim();
+    const fallback = clean(caption);
+    const candidate = clean(provider);
+    const value = /^(?:social(?: media)?|media)$/i.test(candidate) ? fallback : (candidate || fallback || 'Social');
+    const key = value.toLowerCase().replace(/[\s_-]+/g, '');
+    const knownNames = {
+        anydrama: 'AnyDrama', applemusic: 'Apple Music', audiomack: 'Audiomack', bilibili: 'Bilibili',
+        capcut: 'CapCut', dramabox: 'DramaBox',
+        dramafren: 'DramaFren', facebook: 'Facebook', flextv: 'FlexTV', flickreels: 'FlickReels',
+        goodshort: 'GoodShort', instagram: 'Instagram', internetarchive: 'Internet Archive',
+        justwatch: 'JustWatch', moboreels: 'MoboReels', pinterest: 'Pinterest', rednote: 'RedNote',
+        reelshort: 'ReelShort', snapchat: 'Snapchat', shortmax: 'ShortMax', spotify: 'Spotify',
+        threads: 'Threads', tiktok: 'TikTok', twitter: 'X/Twitter', x: 'X/Twitter', youtube: 'YouTube'
+    };
+    return knownNames[key] || value.replace(/\b\p{L}/gu, letter => letter.toUpperCase());
+}
+
+function creatorDisplayName(media, explicitUsername) {
+    const creator = explicitUsername || media?.author || media?.username || media?.uploader;
+    if (creator && typeof creator === 'object') {
+        return String(creator.username || creator.handle || creator.name || creator.id || 'Unknown').trim();
+    }
+    return String(creator || 'Unknown').trim();
+}
+
+async function sendInteractiveDownloaderVideo(sock, m, media, { provider, username } = {}) {
+    if (!media?.buffer) throw new Error('Interactive video card requires a video buffer.');
+    if (typeof sock?.sendInteractiveContactCard !== 'function') {
+        throw new Error('This build does not support interactive contact cards.');
+    }
+    return sock.sendInteractiveContactCard(m.chat, {
+        title: `ⓘ ${providerDisplayName(provider || media.platform, 'Social Downloader')}`,
+        body: creatorDisplayName(media, username),
+        video: media.buffer,
+        footer: 'Cody AI ⚉ • crysnova.com',
+        buttonParams: {
+            signup_id: 'test-signup-001',
+            subscription_timestamp: '1793181029',
+            promo_code: 'TEST_ONLY'
+        }
+    }, { quoted: m });
 }
 
 async function sendDownloadedMedia(sock, m, media, caption = '⬇️ *Social Downloader*') {
@@ -351,8 +432,11 @@ async function sendDownloadedMedia(sock, m, media, caption = '⬇️ *Social Dow
         await sock.sendMessage(m.chat, { image: media.buffer, mimetype: media.mimetype, caption }, { quoted: m });
         return { sent: 1, total: 1, failed: 0 };
     }
-    await sock.sendMessage(m.chat, { video: media.buffer, mimetype: media.mimetype || 'video/mp4', caption }, { quoted: m });
-    return { sent: 1, total: 1, failed: 0 };
+    await sendInteractiveDownloaderVideo(sock, m, media, {
+        provider: media?.platform || caption,
+        username: media?.author || media?.username || media?.uploader
+    });
+    return { sent: 1, total: 1, failed: 0, interactive: true };
 }
 
 async function sendImageCarousel(options) {
@@ -372,6 +456,7 @@ module.exports = {
     extractAudiomackTrackUrls,
     downloadImageBuffer,
     sendDownloadedMedia,
+    sendInteractiveDownloaderVideo,
     sendImageCarousel,
     saveToBuffer,
     safeDownloadError,

@@ -15,12 +15,12 @@ module.exports = {
         if (!url) return reply(`𓄄 *Provide a valid YouTube URL!*\n\nExample: ${PREFIX}yts https://youtu.be/xxxx`);
         await reply('✪ _*Downloading YouTube video...*_');
         try {
-            const { buffer, mimetype } = await socialDl.downloadYouTube(url);
-            await sock.sendMessage(m.chat, {
-                video: buffer,
-                mimetype,
-                caption: '🎬 *YouTube Downloader*'
-            }, { quoted: m });
+            const media = await socialDl.downloadYouTube(url);
+            await socialDl.sendDownloadedMedia(sock, m, {
+                ...media,
+                platform: media.platform || 'youtube',
+                originalUrl: media.originalUrl || url
+            }, '🎬 *YouTube Downloader*');
         } catch (error) {
             console.error('[YTS DOWNLOAD]', error.message || error);
             return reply(`✘ YouTube download failed: ${error.message || error}`);

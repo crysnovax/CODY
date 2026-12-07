@@ -11,21 +11,36 @@ test('ytd extracts YouTube URLs and trims trailing punctuation', () => {
     assert.equal(command.extractUrl('no link here'), null);
 });
 
-test('ytd sends a social-dl video buffer', async () => {
+test('ytd routes a social-dl MP4 through the interactive video sender', async () => {
     const original = socialDl.downloadYouTube;
+    const originalSender = socialDl.sendDownloadedMedia;
     const sent = [];
+    const delivered = [];
     socialDl.downloadYouTube = async (url, options) => {
         assert.equal(url, 'https://youtu.be/abc12345678');
         assert.deepEqual(options, { audioOnly: false });
         return { buffer: Buffer.from('video'), mimetype: 'video/mp4' };
     };
+    socialDl.sendDownloadedMedia = async (...args) => { delivered.push(args); return { sent: 1, total: 1, failed: 0, interactive: true }; };
     try {
-        await command.sendFromSocialDl({ sendMessage: async (...args) => sent.push(args) }, { chat: 'x' }, 'https://youtu.be/abc12345678');
+        const sock = { sendMessage: async (...args) => sent.push(args) };
+        const message = { chat: 'x' };
+        await command.sendFromSocialDl(sock, message, 'https://youtu.be/abc12345678');
+        assert.equal(delivered.length, 1);
+        assert.equal(delivered[0][0], sock);
+        assert.equal(delivered[0][1], message);
+        assert.deepEqual(delivered[0][2], {
+            buffer: Buffer.from('video'),
+            mimetype: 'video/mp4',
+            platform: 'youtube',
+            originalUrl: 'https://youtu.be/abc12345678'
+        });
+        assert.equal(delivered[0][3], '🎬 *YouTube Downloader*');
     } finally {
         socialDl.downloadYouTube = original;
+        socialDl.sendDownloadedMedia = originalSender;
     }
-    assert.deepEqual(sent[0][1].video, Buffer.from('video'));
-    assert.equal(sent[0][1].mimetype, 'video/mp4');
+    assert.equal(sent.length, 0);
 });
 
 test('ytd sends a social-dl audio buffer when requested', async () => {
