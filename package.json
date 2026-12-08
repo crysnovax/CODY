@@ -22,7 +22,7 @@
     "𝓬𝓻𝔂𝓼𝓷𝓸𝓿𝓪𝔁 𝓿𝓮𝓻𝓲𝓯𝓲𝓮𝓭‎"
   ],
   "author": "plogme",
-  "license": "MIT",
+  "license": "CC-BY-ND-4.0",
   "dependencies": {
     "@adiwajshing/keyed-db": "^0.2.4",
     "@distube/ytdl-core": "^4.16.12",

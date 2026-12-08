@@ -716,7 +716,7 @@ Pull requests are welcome. For major changes, open an issue first to discuss.
 
 ## 📄 License
 
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+This project is licensed under the **Creative Commons Attribution-NoDerivatives 4.0 International License (CC BY-ND 4.0)** — see [LICENSE](LICENSE) for details.
 
 ---
 
