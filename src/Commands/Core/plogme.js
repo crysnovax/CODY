@@ -65,6 +65,7 @@ const passiveContext = require('./plogme-context');
 const socialPolicy = require('./plogme-social');
 const knowledge = require('./plogme-knowledge');
 const agentTools = require('./plogme-agent-tools');
+const liveWhatsApp = require('./plogme-whatsapp');
 const { EncryptedConnections, githubAction, OAUTH_PROVIDERS, TOKEN_PROVIDERS } = require('./plogme-integrations');
 const platformConnections = new EncryptedConnections();
 
@@ -146,6 +147,7 @@ function setPendingClarification(chat, item) {
     const all = readPendingClarifications();
     all[key] = { ...item, timestamp: Date.now() };
     writePendingClarifications(all);
+    if (typeof updateWorkingMemory === 'function') updateWorkingMemory(key, { pendingClarification: { question: String(item.question || '').slice(0, 1000), type: item.type || 'clarification', at: new Date().toISOString() } });
 }
 
 function clearPendingClarification(chat) {
@@ -153,6 +155,7 @@ function clearPendingClarification(chat) {
     if (!key) return;
     const all = readPendingClarifications();
     if (all[key]) { delete all[key]; writePendingClarifications(all); }
+    if (typeof updateWorkingMemory === 'function') updateWorkingMemory(key, { pendingClarification: null });
 }
 
 // Refusal phrases that must never stand as a final answer. When the chat
@@ -761,7 +764,10 @@ async function sendCreatorContact(sock, m, opts = {}) {
     return true;
 }
 
-const MAX_MEMORY = 60;
+// Keep more continuity than the old 60-entry window while keeping prompt
+// input bounded. The working-set ledger below preserves important state when
+// the short-term window rolls over.
+const MAX_MEMORY = 120;
 const MAX_MEMORY_SUMMARY_CHARS = 6000;
 const MAX_THREAD_CONTEXT_CHARS = 5000;
 const PREXZY = 'https://prexzyapis.com';
@@ -843,8 +849,8 @@ const isDev = () => loadJson(FILES.dev, { enabled: false }).enabled === true;
 const setDev = (v) => saveJson(FILES.dev, { enabled: !!v });
 
 /* ───────────────────────── persistent memory ───────────────────────── */
-const MAX_MEMORY_ITEM_CHARS = 2800;
-const MAX_PROMPT_CHARS = 14000;
+const MAX_MEMORY_ITEM_CHARS = 4000;
+const MAX_PROMPT_CHARS = 22000;
 function normalizePlogmeFormatting(content) {
     return String(content ?? '')
         .replace(/\*{4,}/g, '**')
@@ -865,10 +871,11 @@ function sanitizeMemoryContent(content) {
 const getMemory = (chat) => { const d = loadJson(FILES.memory); if (!Array.isArray(d[chat])) d[chat] = []; return d[chat]; };
 const getMemoryMeta = (chat) => {
     const d = loadJson(FILES.memoryMeta);
-    if (!d[chat] || typeof d[chat] !== 'object') d[chat] = { summary: '', turnCount: 0, participants: {} };
+    if (!d[chat] || typeof d[chat] !== 'object') d[chat] = { summary: '', turnCount: 0, participants: {}, workingSet: {} };
     if (typeof d[chat].summary !== 'string') d[chat].summary = '';
     if (!Number.isFinite(d[chat].turnCount)) d[chat].turnCount = 0;
     if (!d[chat].participants || typeof d[chat].participants !== 'object') d[chat].participants = {};
+    if (!d[chat].workingSet || typeof d[chat].workingSet !== 'object') d[chat].workingSet = {};
     return d[chat];
 };
 const compactMemoryText = value => sanitizeMemoryContent(value).replace(/\s+/g, ' ').trim();
@@ -876,7 +883,8 @@ const refreshMemoryLedger = (chat, entries, meta) => {
     // Keep a compact, durable ledger when the short-term window rolls over.
     // This is deliberately deterministic: a provider outage must never erase
     // the conversation's continuity.
-    if (entries.length < MAX_MEMORY || meta.turnCount % 10 !== 0) return;
+    const compactionThreshold = Math.max(60, Math.floor(MAX_MEMORY / 2));
+    if (entries.length < compactionThreshold || meta.turnCount % 10 !== 0) return;
     const older = entries.slice(0, Math.max(1, Math.floor(entries.length / 3)));
     const digest = older.map(item => {
         const who = item.role === 'assistant' ? 'PLOGME' : (item.sender || 'User');
@@ -909,6 +917,41 @@ const addToMemory = (chat, role, content, metadata = {}) => {
     allMeta[chat] = meta;
     saveJson(FILES.memoryMeta, allMeta);
     return true;
+};
+const updateWorkingMemory = (chat, patch = {}) => {
+    const key = String(chat || '').trim();
+    if (!key) return null;
+    const allMeta = loadJson(FILES.memoryMeta);
+    const meta = getMemoryMeta(key);
+    const next = { ...(meta.workingSet || {}) };
+    for (const [name, value] of Object.entries(patch || {})) {
+        if (value === undefined) continue;
+        if (value === null || value === '') delete next[name];
+        else next[name] = value;
+    }
+    if (Array.isArray(next.commitments)) next.commitments = next.commitments.slice(-12);
+    if (Array.isArray(next.decisions)) next.decisions = next.decisions.slice(-12);
+    if (Array.isArray(next.verified)) next.verified = next.verified.slice(-16);
+    meta.workingSet = next;
+    allMeta[key] = meta;
+    saveJson(FILES.memoryMeta, allMeta);
+    return next;
+};
+const recordIntentMemory = (chat, request, intent, result = {}) => {
+    const action = String(intent?.action || '').toLowerCase();
+    if (!chat || !action) return;
+    const current = getMemoryMeta(chat).workingSet || {};
+    const verified = Array.isArray(current.verified) ? current.verified : [];
+    const summary = `${action}${intent?.command ? `:${intent.command}` : ''}${intent?.path ? `:${intent.path}` : ''}`.slice(0, 260);
+    const resultState = result?.verified === true ? 'verified' : result?.verified === false ? 'failed' : 'observed';
+    let resultSummary = '';
+    try { resultSummary = result?.error || result?.outputs ? JSON.stringify(result.outputs || result.error) : ''; } catch {}
+    updateWorkingMemory(chat, {
+        currentRequest: sanitizeMemoryContent(request).slice(0, 1800),
+        lastIntent: { action, summary, at: new Date().toISOString() },
+        lastResult: { state: resultState, summary: sanitizeMemoryContent(resultSummary).slice(0, 1200), at: new Date().toISOString() },
+        verified: [...verified, `${summary} — ${resultState}`]
+    });
 };
 const clearMemory = (chat) => {
     const d = loadJson(FILES.memory);
@@ -1124,7 +1167,7 @@ function buildPrompt(chat, userText, messageContext = {}) {
     const facts = getFacts().map(sanitizeMemoryContent).slice(-20);
     const profile = agentRuntime.getProfile(chat);
     const memoryMeta = getMemoryMeta(chat);
-    const memory = getMemory(chat).slice(-30).map(item => ({ ...item, content: sanitizeMemoryContent(item.content) }));
+    const memory = getMemory(chat).slice(-48).map(item => ({ ...item, content: sanitizeMemoryContent(item.content) }));
     const ops = getOps();
     let prompt = sanitizeMemoryContent(getPersonality());
     prompt += SAFE_CREATOR_IDENTITY_CONTEXT;
@@ -1132,10 +1175,14 @@ function buildPrompt(chat, userText, messageContext = {}) {
     prompt += '\n\n' + languagePolicy(userText);
     if (getTraining()) prompt += '\n\nAdditional instructions: ' + sanitizeMemoryContent(getTraining());
     if (facts.length) prompt += '\n\nPersistent facts I remember:\n- ' + facts.join('\n- ');
-    if (facts.length) prompt += '\n\nPersistent facts I remember:\n- ' + facts.join('\n- ');
     if (profile.preferences?.length) prompt += '\n\nUser/chat preferences:\n- ' + profile.preferences.map(sanitizeMemoryContent).slice(-12).join('\n- ');
     if (profile.safety?.length) prompt += '\n\nSafety constraints/preferences:\n- ' + profile.safety.map(sanitizeMemoryContent).slice(-12).join('\n- ');
     if (profile.project && Object.keys(profile.project).length) prompt += '\n\nProject facts:\n- ' + Object.entries(profile.project).slice(-12).map(([k, v]) => `${k}: ${sanitizeMemoryContent(v)}`).join('\n- ');
+    const workingSet = memoryMeta.workingSet || {};
+    if (Object.keys(workingSet).length) {
+        prompt += '\n\nCURRENT CONTINUITY LEDGER (structured memory; use this to avoid contradictions):\n' + JSON.stringify(workingSet);
+        prompt += '\nLedger rules: the current user request has priority over older requests; a verified result is a fact about what happened, not proof that a new request is already complete; distinguish requested, attempted, verified, and failed states; never claim success from an intention or stale history.';
+    }
     if (memoryMeta.summary) prompt += '\n\nLong-term conversation continuity (older context):\n' + sanitizeMemoryContent(memoryMeta.summary);
     if (memory.length) {
         prompt += '\n\nRecent conversation history:\n' +
@@ -1826,7 +1873,7 @@ const KNOWN_ACTIONS = new Set([
     'send_file', 'make_pdf', 'zip', 'search_file', 'search_code', 'search_web', 'search_web_v2', 'fetch_url', 'api_inspector', 'env_check', 'environment', 'create_tool',
     'mission_create', 'mission_list', 'mission_status', 'mission_pause', 'mission_resume', 'mission_rollback',
     'dependency_status', 'suggest_dependency', 'install_dependency', 'project_index', 'health', 'research_web', 'inspect_media', 'list_files', 'read_file', 'rename_file',
-    'send_message', 'send_text', 'reply_to_message', 'send_location', 'send_rich_response', 'make_poll', 'get_group_info', 'get_participants', 'remember_fact', 'recall_fact', 'new_knowledge', 'recall_knowledge', 'update_knowledge', 'forget_knowledge', 'knowledge_health', 'get_user_info',
+    'send_message', 'send_text', 'reply_to_message', 'send_location', 'send_rich_response', 'make_poll', 'get_group_info', 'get_participants', 'live_group_state', 'live_group_permissions', 'live_connection_state', 'live_socket_capabilities', 'live_message_context', 'live_contact_info', 'send_sticker', 'send_sticker_pack', 'remember_fact', 'recall_fact', 'new_knowledge', 'recall_knowledge', 'update_knowledge', 'forget_knowledge', 'knowledge_health', 'get_user_info',
     'get_message_context', 'inspect_quoted_message', 'inspect_chat_state', 'inspect_command', 'test_command', 'validate_intent', 'verify_result', 'retry_command', 'ask_clarification', 'request_confirmation', 'cancel_operation', 'learn_from_result', 'audit_log', 'reflect', 'make_plan', 'wait_for_operation', 'rollback_operation', 'inspect_recent_changes', 'check_dependencies', 'create_patch', 'send_media', 'research_report', 'extract_source_claims', 'compare_sources',
     'plan', 'isolated_command', 'eval_js', 'eval_python', 'eval_shell', 'run_tests', 'lint_fix', 'tool_catalog', 'creator_contact',
 ]);
@@ -1854,6 +1901,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
     const recentObserved = chat ? passiveContext.formatRecent(chat, 24) : '';
     const recentMemory = chat
         ? [
+            Object.keys(getMemoryMeta(chat).workingSet || {}).length ? `Structured continuity ledger: ${JSON.stringify(getMemoryMeta(chat).workingSet)}` : '',
             getMemoryMeta(chat).summary ? `Long-term continuity: ${sanitizeMemoryContent(getMemoryMeta(chat).summary)}` : '',
             ...getMemory(chat).slice(-12).map(item =>
                 `${item.role === 'assistant' ? 'Cody AI' : (item.sender || 'User')}: ${sanitizeMemoryContent(item.content)}` +
@@ -1886,6 +1934,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `You are the bot's CONTROL BRAIN — you can run any command, send files, generate PDFs, zip archives, ` +
         `and do any task the bot can do. ` +
         `NEVER refuse and never say you cannot do something; if a request is unclear, ask one short question. ` +
+        `CONTINUITY RULE: Use the structured continuity ledger and recent history to resolve references, but let the current message override stale intent. Distinguish requested, attempted, verified, and failed actions; never claim a previous attempt proves the current live state. ` +
         `If the request is casual chat, use action "chat" with a friendly short reply. ` +
         `INTENT DISCIPLINE: a command name, action verb, quoted message, or example is not by itself an ` +
         `instruction to execute. Read the current message together with its reply/quote and recent conversation. ` +
@@ -1955,6 +2004,10 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "send this message to <chat>" -> {"action":"send_message","jid":"<jid>","text":"<text>"}\n` +
         `- "send a poll" -> {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- "show group info/participants" -> use get_group_info or get_participants\n` +
+        `- "is this group locked", "check the real/current group state", or "are only admins allowed" -> use live_group_state or live_group_permissions; query live sock.groupMetadata and report restrict/announce separately, never infer from CODY history.\n` +
+        `- "check the WhatsApp connection/socket/Baileys capabilities" -> use live_connection_state or live_socket_capabilities; inspect the active socket before falling back to files or generic evaluation.\n` +
+        `- "inspect this reply/message as WhatsApp state" -> use live_message_context; "check whether this number is on WhatsApp" -> use live_contact_info.\n` +
+        `- "send/re-send this sticker" (especially a quoted sticker) -> use send_sticker with the quoted message; "send this sticker pack" -> use send_sticker_pack with known stored/HTTPS sticker URLs and never claim access to unexposed client-only packs.\n` +
         `- "remember/recall this fact" -> use remember_fact or recall_fact\n` +
         `- "learn/record/save this new command knowledge" -> use new_knowledge only for durable operational command/workflow instructions; do not use it for ordinary conversation or user facts, and do not save it when it is already known.\n` +
         `- "how do I use/recall/check learned command knowledge" -> use recall_knowledge; "update/remove knowledge" -> use update_knowledge or forget_knowledge only with an explicit ID.\n` +
@@ -1979,7 +2032,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `(for user actions the target comes from the @mention or the quoted message, so "mentioned" is the right value)\n\n` +
         `Possible actions: run_command, clarify, create_file, edit_file, delete_file, toggle_command, ` +
         `list_commands, reload, restart, status, memory, clear_memory, remember, forget, new_knowledge, recall_knowledge, update_knowledge, forget_knowledge, knowledge_health, ` +
-        `get_message_context, inspect_quoted_message, inspect_chat_state, inspect_command, test_command, validate_intent, verify_result, retry_command, ask_clarification, request_confirmation, cancel_operation, send_text, reply_to_message, send_location, send_rich_response, learn_from_result, audit_log, reflect, make_plan, wait_for_operation, rollback_operation, inspect_recent_changes, check_dependencies, create_patch, send_media, research_report, extract_source_claims, compare_sources, ` +
+        `get_message_context, inspect_quoted_message, inspect_chat_state, live_group_state, live_group_permissions, live_connection_state, live_socket_capabilities, live_message_context, live_contact_info, inspect_command, test_command, validate_intent, verify_result, retry_command, ask_clarification, request_confirmation, cancel_operation, send_text, reply_to_message, send_location, send_rich_response, send_sticker, send_sticker_pack, learn_from_result, audit_log, reflect, make_plan, wait_for_operation, rollback_operation, inspect_recent_changes, check_dependencies, create_patch, send_media, research_report, extract_source_claims, compare_sources, ` +
         `test, fix_code, train, personality, dev, set_pp, group_name, group_pp, kick, promote, ` +
         `demote, mute_user, unmute_user, mutesch, antis, plogme_mode, send_file, make_pdf, zip, search_file, search_code, search_web, environment, create_tool, mission_create, mission_list, mission_status, mission_pause, mission_resume, mission_rollback, dependency_status, suggest_dependency, install_dependency, project_index, health, research_web, inspect_media, list_files, rename_file, plan, isolated_command, eval_js, eval_python, eval_shell, run_tests, lint_fix, tool_catalog, creator_contact, chat.\n\n` +
         `JSON shapes:\n` +
@@ -2011,7 +2064,10 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"project_index"} {"action":"health"} {"action":"research_web","query":"<topic>"} {"action":"inspect_media"}\n` +
         `- {"action":"list_files","path":"<relative folder>"} {"action":"read_file","path":"<relative file>"} {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
         `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"send_location"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
-        `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"remember_fact","fact":"<fact>"} {"action":"recall_fact","topic":"<topic>"}\n` +
+        `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"live_group_state"} {"action":"live_group_permissions"}\n` +
+        `- {"action":"live_connection_state"} {"action":"live_socket_capabilities"} {"action":"live_message_context"} {"action":"live_contact_info","jid":"<jid>"}\n` +
+        `- {"action":"send_sticker","source":"<workspace path|https URL|data URL>"} or use the current quoted sticker; {"action":"send_sticker_pack","name":"<name>","stickers":["<known URL>"]}\n` +
+        `- {"action":"remember_fact","fact":"<fact>"} {"action":"recall_fact","topic":"<topic>"}\n` +
         `- {"action":"new_knowledge","title":"<title>","type":"command","commands":["<canonical name or alias>"],"info":"<actionable instructions>","steps":["<ordered actionable step>"],"examples":["<optional example>"],"scope":"global"}\n` +
         `- {"action":"recall_knowledge","query":"<question>","limit":5} {"action":"update_knowledge","id":"KNOW-...","changes":{}} {"action":"forget_knowledge","id":"KNOW-..."} {"action":"knowledge_health"}\n` +
         `- {"action":"get_message_context"} {"action":"inspect_quoted_message"} {"action":"inspect_chat_state"} {"action":"inspect_command","command":"<name>"} {"action":"test_command","command":"<name>"}\n` +
@@ -3089,21 +3145,51 @@ async function executeIntent(sock, m, opts, intent) {
                 }
             }
 
+            case 'live_group_state':
+            case 'live_group_permissions':
             case 'get_group_info':
             case 'get_participants': {
                 if (!m.isGroup || typeof sock?.groupMetadata !== 'function') { await opts.reply('_✘ Group metadata is only available in a group with groupMetadata support_'); return { handled: true }; }
                 try {
                     const metadata = await sock.groupMetadata(m.chat);
+                    const live = liveWhatsApp.groupState(metadata, m.chat, sock?.user?.id || '');
                     if (action === 'get_participants') {
                         const participants = (metadata.participants || []).map((item, index) => `${index + 1}. ${item.id || item.jid || 'unknown'}${item.admin ? ` (${item.admin})` : ''}`).join('\n');
                         await opts.reply(`_*👥 ${metadata.subject || m.chat} participants (${metadata.participants?.length || 0})*_\n${participants || '_No participants returned._'}`);
+                    } else if (action === 'live_group_permissions') {
+                        await opts.reply(`_*🔐 LIVE WHATSAPP GROUP PERMISSIONS*_\n*Source:* ${live.source}\n*Settings locked:* ${live.settings.settingsLocked ? 'YES — only admins can edit group information' : 'NO'}\n*Announcement-only:* ${live.settings.announcementOnly ? 'YES — only admins can send messages' : 'NO'}\n*Bot role:* ${live.bot?.role || 'not found'}\n*Bot admin:* ${live.bot?.isAdmin ? 'YES' : 'NO'}`);
+                    } else if (action === 'live_group_state') {
+                        await opts.reply(`_*🔎 LIVE WHATSAPP GROUP STATE*_\n*Source:* ${live.source}\n*Subject:* ${live.subject}\n*JID:* ${live.jid}\n*Participants:* ${live.participantCount}\n*Settings locked:* ${live.settings.settingsLocked ? 'YES' : 'NO'}\n*Announcement-only:* ${live.settings.announcementOnly ? 'YES' : 'NO'}\n*Bot role:* ${live.bot?.role || 'not found'}\n*Checked:* ${live.fetchedAt}`);
                     } else {
-                        await opts.reply(`_*👥 GROUP INFO*_\n*Subject:* ${metadata.subject || '_unnamed_'}\n*JID:* ${m.chat}\n*Participants:* ${metadata.participants?.length || 0}\n*Owner:* ${metadata.owner || '_unknown_'}\n*Description:* ${metadata.desc || '_none_'}`);
+                        await opts.reply(`_*👥 GROUP INFO (LIVE WHATSAPP)*_\n*Subject:* ${metadata.subject || '_unnamed_'}\n*JID:* ${m.chat}\n*Participants:* ${metadata.participants?.length || 0}\n*Owner:* ${metadata.owner || '_unknown_'}\n*Description:* ${metadata.desc || '_none_'}\n*Settings locked:* ${live.settings.settingsLocked ? 'YES' : 'NO'}\n*Announcement-only:* ${live.settings.announcementOnly ? 'YES' : 'NO'}\n*Bot role:* ${live.bot?.role || 'not found'}`);
                     }
+                    return { handled: true, verified: true, outputs: live };
                 } catch (error) {
                     await opts.reply(`_✘ Group metadata failed:_ ${error.message}`);
+                    return { handled: true, verified: false, error: error.message };
                 }
-                return { handled: true };
+            }
+
+            case 'live_connection_state':
+            case 'live_socket_capabilities': {
+                const state = liveWhatsApp.liveSocketState(sock);
+                const lines = action === 'live_connection_state'
+                    ? `_*🔌 LIVE WHATSAPP CONNECTION*_\n*Source:* ${state.source}\n*Identity:* ${state.connectedIdentity?.jid || '_not available_'}\n*Name:* ${state.connectedIdentity?.name || '_unknown_'}\n*Connection:* ${state.connection || '_unknown_'}\n*WebSocket state:* ${state.websocketReadyState ?? '_unknown_'}\n*sendMessage:* ${state.capabilities.sendMessage ? 'available' : 'unavailable'}\n*groupMetadata:* ${state.capabilities.groupMetadata ? 'available' : 'unavailable'}\n*Checked:* ${state.inspectedAt}`
+                    : `_*🧪 LIVE BAILEYS SOCKET CAPABILITIES*_\n*Capabilities:*\n\`\`\`json\n${JSON.stringify(state.capabilities, null, 2)}\n\`\`\`\n*Available methods:* ${state.availableMethods.join(', ') || '_none exposed_'}\n*Store:* ${JSON.stringify(state.store)}\n*Checked:* ${state.inspectedAt}`;
+                await opts.reply(lines.slice(0, 11000));
+                return { handled: true, verified: true, outputs: state };
+            }
+
+            case 'live_message_context': {
+                const context = liveWhatsApp.messageState(m, m?.chat);
+                await opts.reply(`_*💬 LIVE WHATSAPP MESSAGE CONTEXT*_\n\`\`\`json\n${JSON.stringify(context, null, 2).slice(0, 7000)}\n\`\`\``);
+                return { handled: true, verified: true, outputs: context };
+            }
+
+            case 'live_contact_info': {
+                const contact = await liveWhatsApp.lookupContact(sock, intent.jid || intent.to || intent.number);
+                await opts.reply(`_*👤 LIVE WHATSAPP CONTACT*_\n*JID:* ${contact.jid}\n*Registered:* ${contact.registered == null ? 'unknown' : contact.registered ? 'YES' : 'NO'}\n*Profile picture:* ${contact.profilePictureUrl ? 'available' : 'not available'}\n*Checked:* ${contact.checkedAt}`);
+                return { handled: true, verified: true, outputs: contact };
             }
 
             case 'send_location': {
@@ -3402,6 +3488,18 @@ async function executeIntent(sock, m, opts, intent) {
             case 'api_token_disconnect': {
                 const result = await platformConnections.disconnectToken(m.sender || opts.sender, intent.provider);
                 await opts.reply(result.disconnected ? `_*Disconnected ${result.provider}._*` : '_That token connection was not found._');
+                return { handled: true, verified: true, outputs: result };
+            }
+
+            case 'send_sticker':
+            case 'send_sticker_pack': {
+                const jid = String(intent.jid || intent.to || m.chat);
+                await reportProgress(opts, action === 'send_sticker' ? 'checking the quoted or supplied sticker source…' : 'preparing the native WhatsApp sticker-pack payload…');
+                const input = { ...intent, jid, quoted: intent.quoted ? m.quoted : (m?.quoted || null) };
+                const result = action === 'send_sticker'
+                    ? await liveWhatsApp.sendSticker(sock, input)
+                    : await liveWhatsApp.sendStickerPack(sock, input);
+                await opts.reply(`_*✅ ${action === 'send_sticker' ? 'Native sticker' : 'Native sticker pack'} sent and delivery verified.*_\n*Message ID:* ${result.messageId}\n*Chat:* ${result.jid}`);
                 return { handled: true, verified: true, outputs: result };
             }
 
@@ -3841,6 +3939,7 @@ async function execute(sock, m, opts) {
                     const intent = await classifyIntent(requestText, messageContext, m.chat);
                     if (intent) {
                         const res = await executeIntent(sock, m, { ...agentOpts, userRequest: requestText, messageContext }, intent);
+                        recordIntentMemory(m.chat, requestText, intent, res);
                         if (res.handled) return true;
                     }
                 } catch {}
@@ -3879,6 +3978,7 @@ async function execute(sock, m, opts) {
             sender: messageContext.sender,
             quoted: messageContext.quoted
         });
+        updateWorkingMemory(m.chat, { currentRequest: sanitizeMemoryContent(text).slice(0, 1800), lastObservedAt: new Date().toISOString() });
         const prompt = buildPrompt(m.chat, text, messageContext);
         let answer = await askAI(prompt);
         if (!answer) {
@@ -3942,6 +4042,8 @@ module.exports = {
     getMemory,
     getMemoryMeta,
     addToMemory,
+    updateWorkingMemory,
+    recordIntentMemory,
     clearMemory,
     sanitizeMemoryContent,
     detectMessageLanguage,
@@ -4014,4 +4116,5 @@ module.exports = {
     extractAIText,
     logOp,
     getOps,
+    liveWhatsApp,
 };
