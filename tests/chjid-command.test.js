@@ -28,6 +28,7 @@ test('/chjid resolves invite links with query strings and copies the channel JID
 
 test('/chjid does not throw when newsletter metadata lookup fails', async () => {
     const originalError = console.error;
+    const replies = [];
     console.error = () => {};
     try {
         await assert.doesNotReject(() => channelJid.execute({
@@ -35,9 +36,11 @@ test('/chjid does not throw when newsletter metadata lookup fails', async () => 
                 throw new Error('Unexpected MEX response');
             }
         }, { chat: 'chat@example.net' }, {
-            args: ['https://whatsapp.com/channel/InviteCode123.']
+            args: ['https://whatsapp.com/channel/InviteCode123.'],
+            reply: async text => replies.push(text)
         }));
     } finally {
         console.error = originalError;
     }
+    assert.match(replies[0], /Failed to resolve/);
 });

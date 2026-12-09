@@ -2,7 +2,7 @@ module.exports = {
     name: 'channeljid',
     alias: ['chjid'],
     category: 'Tools',
-    execute: async (sock, m, { args }) => {
+    execute: async (sock, m, { args, reply }) => {
         let raw = args[0];
 
         // If no args, try get link from quoted message
@@ -31,10 +31,20 @@ module.exports = {
             metadata = await sock.newsletterMetadata('invite', inviteCode);
         } catch (error) {
             console.error('[chjid] Failed to resolve channel invite:', error?.message || error);
+            if (typeof reply === 'function') {
+                await reply('`✘ Failed to resolve that channel invite. Please check the link and try again.`');
+            }
             return;
         }
-        const jid = metadata?.id;
-        if (!jid) return;
+        const jid = typeof metadata === 'string'
+            ? metadata
+            : metadata?.id || metadata?.jid || metadata?.newsletter_jid;
+        if (!jid) {
+            if (typeof reply === 'function') {
+                await reply('`✘ No channel JID was returned for that invite.`');
+            }
+            return;
+        }
 
         await sock.sendRichTextCopy(m.chat, {
             text: '## ⓘ Resolved lid/jid',
