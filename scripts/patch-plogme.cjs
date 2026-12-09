@@ -64,7 +64,38 @@ const patches = [
     file: 'lib/Socket/mex.js',
     from: "        const data = JSON.parse(child.content.toString());",
     to: "        const raw = Buffer.isBuffer(child.content) || child.content instanceof Uint8Array\n            ? Buffer.from(child.content).toString('utf8')\n            : String(child.content);\n        let data;\n        try {\n            data = JSON.parse(raw);\n        }\n        catch (error) {\n            // WhatsApp may prepend a binary framing byte to an otherwise valid JSON payload.\n            const jsonStart = raw.indexOf('{');\n            if (jsonStart >= 0) {\n                try {\n                    data = JSON.parse(raw.slice(jsonStart));\n                }\n                catch {\n                    // Fall through to the newsletter JID compatibility path below.\n                }\n            }\n            if (!data && dataPath === 'xwa2_newsletter') {\n                const newsletterJid = raw.match(/\\b(?:\\d{10,}|[A-Za-z0-9_-]+)@newsletter\\b/)?.[0]\n                    || raw.match(/\\b120\\d{10,}\\b/)?.[0];\n                if (newsletterJid) {\n                    return { id: newsletterJid.includes('@') ? newsletterJid : `${newsletterJid}@newsletter` };\n                }\n            }\n            if (!data) {\n                throw error;\n            }\n        }"
- }
+  },
+  {
+    id: 'rich-relay-edit-except-ai',
+    file: 'lib/Socket/messages-send.js',
+    from: "        if (options.renderRichResponse !== false && (richEnvelope || options.forceRichEdit || fullMsg.message?.interactiveMessage?.bloksWidget)) {",
+    to: "        if (!(options.renderRichResponse === false && options.allowRichResponseWithoutEdit === true) && (richEnvelope || options.forceRichEdit || fullMsg.message?.interactiveMessage?.bloksWidget)) {"
+  },
+  {
+    id: 'rich-ai-explicit-edit-opt-out',
+    file: 'lib/Socket/messages-send.js',
+    from: "                renderRichResponse: options.renderRichResponse ?? false\n            });",
+    to: "                renderRichResponse: options.renderRichResponse ?? false,\n                allowRichResponseWithoutEdit: true\n            });"
+  },
+  {
+    id: 'rich-standard-relay-uses-edit-helper',
+    file: 'lib/Socket/messages-send.js',
+    from: "        await relayMessage(jid, fullMsg.message, {\n            messageId: fullMsg.key.id,\n            useCachedGroupMetadata: options.useCachedGroupMetadata,\n            statusJidList: options.statusJidList\n        });",
+    to: "        await relayRichMessage(jid, fullMsg, options);",
+    all: true
+  },
+  {
+    id: 'rich-label-uses-edit-relay',
+    file: 'lib/Socket/messages-send.js',
+    from: "            const message = buildRichLabelMessage(content);\n            await relayMessage(jid, message, options);\n            return message;",
+    to: "            const fullMsg = await generateWAMessageFromContent(jid, buildRichLabelMessage(content), {\n                logger,\n                userJid: authState.creds.me?.id,\n                messageId: options.messageId || generateMessageIDV2(authState.creds.me?.id || jid),\n                ...options\n            });\n            await relayRichMessage(jid, fullMsg, options);\n            return fullMsg.message;"
+  },
+  {
+    id: 'rich-bot-plan-uses-edit-relay',
+    file: 'lib/Socket/messages-send.js',
+    from: "        await relayMessage(jid, fullMsg.message, { messageId: fullMsg.key.id, useCachedGroupMetadata: options.useCachedGroupMetadata, statusJidList: options.statusJidList });\n        return fullMsg;",
+    to: "        await relayRichMessage(jid, fullMsg, options);\n        return fullMsg;"
+  }
 ];
 
 function occurrences(source, needle) {

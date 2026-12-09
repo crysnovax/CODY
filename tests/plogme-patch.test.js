@@ -27,6 +27,13 @@ test('patched plogme permits view and like actions on the connected account stat
   assert.match(statusActions, /CODY intentionally permits viewing\/liking the connected account's own status/);
 });
 
+test('rich messages use relay/edit while RichAI keeps its explicit preview exception', { skip: !hasPlogme }, () => {
+  const send = fs.readFileSync(path.join(plogmeRoot, 'lib', 'Socket', 'messages-send.js'), 'utf8');
+  assert.match(send, /allowRichResponseWithoutEdit === true/);
+  assert.match(send, /allowRichResponseWithoutEdit: true/);
+  assert.match(send, /await relayRichMessage\(jid, fullMsg, options\);/);
+});
+
 test('rich responses build a code block when no language is given', { skip: !hasPlogme }, async () => {
   const { prepareRichResponseMessage } = await import('plogme/lib/Utils/rich-message-utils.js');
   const message = prepareRichResponseMessage({ headerText: 'CODY', code: 'const a = 1;' });
