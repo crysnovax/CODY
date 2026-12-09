@@ -20,12 +20,21 @@ module.exports = {
 
         if (!raw) return;
 
-        const match = raw.match(/\/([A-Za-z0-9]+)$/);
+        const normalized = raw.trim();
+        const match = normalized.match(/(?:whatsapp\.com\/channel\/|\/channel\/)([A-Za-z0-9]+)(?:[/?#\s"'`),.!?]|$)/i)
+            || normalized.match(/\/([A-Za-z0-9]+)(?:[/?#\s"'`),.!?]|$)/i);
         if (!match) return;
 
         const inviteCode = match[1];
-        const metadata = await sock.newsletterMetadata('invite', inviteCode);
-        const jid = metadata.id;
+        let metadata;
+        try {
+            metadata = await sock.newsletterMetadata('invite', inviteCode);
+        } catch (error) {
+            console.error('[chjid] Failed to resolve channel invite:', error?.message || error);
+            return;
+        }
+        const jid = metadata?.id;
+        if (!jid) return;
 
         await sock.sendRichTextCopy(m.chat, {
             text: '## ⓘ Resolved lid/jid',

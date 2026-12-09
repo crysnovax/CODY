@@ -57,8 +57,14 @@ const patches = [
     id: 'status-author-jid-fields',
     file: 'lib/Socket/status-actions.js',
     from: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.remoteJidAlt, key?.remoteJid, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.remoteJidAlt, status?.sender, status?.from];\n",
-    to: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.sender, key?.from, status?.sender, status?.from];\n"
-  }
+    to: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from];\n"
+  },
+  {
+    id: 'mex-newsletter-framed-response',
+    file: 'lib/Socket/mex.js',
+    from: "        const data = JSON.parse(child.content.toString());",
+    to: "        const raw = Buffer.isBuffer(child.content) || child.content instanceof Uint8Array\n            ? Buffer.from(child.content).toString('utf8')\n            : String(child.content);\n        let data;\n        try {\n            data = JSON.parse(raw);\n        }\n        catch (error) {\n            // WhatsApp may prepend a binary framing byte to an otherwise valid JSON payload.\n            const jsonStart = raw.indexOf('{');\n            if (jsonStart >= 0) {\n                try {\n                    data = JSON.parse(raw.slice(jsonStart));\n                }\n                catch {\n                    // Fall through to the newsletter JID compatibility path below.\n                }\n            }\n            if (!data && dataPath === 'xwa2_newsletter') {\n                const newsletterJid = raw.match(/\\b(?:\\d{10,}|[A-Za-z0-9_-]+)@newsletter\\b/)?.[0]\n                    || raw.match(/\\b120\\d{10,}\\b/)?.[0];\n                if (newsletterJid) {\n                    return { id: newsletterJid.includes('@') ? newsletterJid : `${newsletterJid}@newsletter` };\n                }\n            }\n            if (!data) {\n                throw error;\n            }\n        }"
+ }
 ];
 
 function occurrences(source, needle) {
