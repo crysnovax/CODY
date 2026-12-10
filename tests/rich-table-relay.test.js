@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { installRichTableRelay } = require('../src/Plugin/richRelay');
+const { installRichTableRelay, sendRelayRichGrid } = require('../src/Plugin/richRelay');
 
 function createSocket() {
     const calls = [];
@@ -71,4 +71,21 @@ test('older sockets without sendPlogmeMessage safely retain their original behav
     };
     installRichTableRelay(sock);
     assert.equal(await sock.sendMessage('123@g.us', { table: [['A', 'B']] }), 'legacy-result');
+});
+
+test('A2UI rich menu enables edit relay without adding an outer messageContextInfo', async () => {
+    const calls = [];
+    const sock = {
+        sendA2UICommandMenu: async (...args) => {
+            calls.push(args);
+            return 'menu-result';
+        }
+    };
+    const options = { quoted: { key: { id: 'quoted-message' } } };
+
+    assert.equal(await sendRelayRichGrid(sock, '123@g.us', { text: 'Menu' }, options), 'menu-result');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0][2], { ...options, forceRichEdit: true, edited: true });
+    assert.equal(Object.hasOwn(calls[0][1], 'messageContextInfo'), false);
+    assert.equal(Object.hasOwn(calls[0][2], 'messageContextInfo'), false);
 });

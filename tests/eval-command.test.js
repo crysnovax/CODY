@@ -98,7 +98,7 @@ test('raw Python bridge constructs and dispatches Plogme rich payloads', async (
     const context = createContext(
         `send_plogme(chat, {"sections": [{"type": "plain", "text": "Plogme hello"}]}, {"renderRichResponse": True})
 sock.sendPlogmeMessage(chat, {"richLabel": {"text": "Raw label", "variant": "success"}})
-sock.sendRichAIResponse(chat, {"table": {"title": "Stats", "headers": ["Name"], "rows": [["CODY"]]}})`,
+sock.sendRichAIResponse(chat, {"table": {"title": "Stats", "headers": ["Name"], "rows": [["CODY"]]}}, None, {"edited": True, "renderRichResponse": True})`,
         { command: 'raw-python' }
     );
     const plogmeCalls = [];
@@ -113,6 +113,7 @@ sock.sendRichAIResponse(chat, {"table": {"title": "Stats", "headers": ["Name"], 
     assert.deepEqual(plogmeCalls[0][3], { renderRichResponse: true, edited: true });
     assert.deepEqual(plogmeCalls[1][1].richLabel, { text: 'Raw label', variant: 'success' });
     assert.deepEqual(richCalls[0][1].table.rows, [['CODY']]);
+    assert.deepEqual(richCalls[0][3], { renderRichResponse: true });
     assert.equal(context.replies.length, 0);
 });
 

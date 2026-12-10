@@ -135,7 +135,8 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                                 await sock.sendPlogmeMessage(action.chat, action.payload, m, { ...options, edited: true });
                                 actionCount++;
                             } else if (action.action === 'send_rich_ai' && typeof sock.sendRichAIResponse === 'function') {
-                                await sock.sendRichAIResponse(action.chat, action.payload, m, options);
+                                const { edited: _edited, ...richAIOptions } = options;
+                                await sock.sendRichAIResponse(action.chat, action.payload, m, richAIOptions);
                                 actionCount++;
                             } else if (action.action === 'send_new_rich_media' && typeof sock.sendNewRichMedia === 'function') {
                                 await sock.sendNewRichMedia(action.chat, action.payload, m, { ...options, edited: true });

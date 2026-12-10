@@ -84,7 +84,7 @@ async function sendRelayRichGrid(sock, jid, grid, options = {}) {
             fallback: grid?.footer || grid?.text || 'CODY AI menu',
             rows: normalizeRows(grid),
             buttons: normalizeButtons(grid)
-        }, { ...options, forceRichEdit: true });
+        }, { ...options, forceRichEdit: true, edited: true });
     }
 
     // Compatibility path for an older plogme runtime. It is intentionally
