@@ -1081,12 +1081,19 @@ const toggleCommand = (name, off) => {
 const getToggledList = () => Object.entries(loadJson(FILES.toggled)).filter(([k, v]) => v === 'off' && !SELF_NAMES.has(k) && !RESERVED_CONTROL_COMMANDS.has(k)).map(([k]) => k);
 
 /* ───────────────────────── AI (same working PREXZY models as the chatbot) ───────────────────────── */
-// PLOGME uses the SAME PREXZY models as the .chatbot brain. We verified the
-// current endpoints live: /ai/ch and /ai/askgpt5 respond (grok-4, gpt-5,
-// deepseekchat, chatgpt, gemini all 404/dead right now — the chatbot brain
-// itself falls back to askgpt5 for the same reason). These are the models
-// the user chose, and the model chain the chatbot actually answers with.
+// Keep the fallback order and Docker status report backed by one registry.
 // @crysnovax—FIX08-07-26
+const PLOGME_AI_MODELS = Object.freeze([
+    { name: 'PREXZY Chat', path: '/ai/ch', field: 'q' },
+    { name: 'AskGPT-5', path: '/ai/askgpt5', field: 'prompt' },
+    { name: 'AI Chat Zag', path: '/ai/aichat-zag', field: 'prompt' },
+    { name: 'Nemotron 3.5 Super VL 120B A12B', path: '/ai/nemotron-3-5-super-vl-120b-a12b', field: 'text' },
+    { name: 'Grok-4', path: '/ai/grok-4', field: 'prompt' },
+    { name: 'GPT-5', path: '/ai/gpt-5', field: 'text' },
+    { name: 'DeepSeek Chat', path: '/ai/deepseekchat', field: 'prompt' },
+    { name: 'ChatGPT', path: '/ai/chatgpt', field: 'text' }
+]);
+
 function extractAIText(data, status) {
     if (status && status >= 400) return '';
     if (typeof data === 'string') {
@@ -1097,26 +1104,58 @@ function extractAIText(data, status) {
     return typeof txt === 'string' && !/<!doctype html|414 request-uri too large/i.test(txt) ? txt : '';
 }
 
-async function askAI(prompt) {
+function hasAIModelText(response) {
+    if (!response || response.status >= 400 || response.data?.status === false) return false;
+    return extractAIText(response.data, response.status).trim().length > 3;
+}
+
+async function getAIModelStatuses({ client = axios, timeout = 10000 } = {}) {
+    const results = new Array(PLOGME_AI_MODELS.length);
+    const probe = 'Reply with OK only.';
+    let nextIndex = 0;
+    const worker = async () => {
+        while (nextIndex < PLOGME_AI_MODELS.length) {
+            const index = nextIndex++;
+            const model = PLOGME_AI_MODELS[index];
+            const url = `${PREXZY}${model.path}`;
+            let response = null;
+            try {
+                response = await client.post(url, { [model.field]: probe }, { timeout });
+            } catch (error) {
+                response = error?.response || null;
+            }
+            if (!hasAIModelText(response)) {
+                try {
+                    response = await client.get(`${url}?${model.field}=${encodeURIComponent(probe)}`, { timeout });
+                } catch (error) {
+                    response = error?.response || response;
+                }
+            }
+            results[index] = {
+                name: model.name,
+                path: model.path,
+                available: hasAIModelText(response),
+                httpStatus: response?.status || null
+            };
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, PLOGME_AI_MODELS.length) }, worker));
+    return results;
+}
+
+async function askAI(prompt, client = axios) {
     const normalizedPrompt = String(prompt || '');
     // Long prompts must never be placed in a URL. Each endpoint receives a
     // provider-compatible POST field; GET is retained only as a short-prompt
     // compatibility fallback for older deployments that do not expose POST.
-    const endpoints = [
-        [`${PREXZY}/ai/ch`, 'q'],
-        [`${PREXZY}/ai/askgpt5`, 'prompt'],
-        [`${PREXZY}/ai/grok-4`, 'prompt'],
-        [`${PREXZY}/ai/gpt-5`, 'text'],
-        [`${PREXZY}/ai/deepseekchat`, 'prompt'],
-        [`${PREXZY}/ai/chatgpt`, 'text'],
-    ];
-    for (const [url, field] of endpoints) {
+    for (const model of PLOGME_AI_MODELS) {
+        const url = `${PREXZY}${model.path}`;
         try {
-            const res = await axios.post(url, { [field]: normalizedPrompt }, { timeout: 15000 });
+            const res = await client.post(url, { [model.field]: normalizedPrompt }, { timeout: 15000 });
             const txt = extractAIText(res.data, res.status);
             if (txt.trim().length > 3) return txt.trim();
             if (normalizedPrompt.length <= 1200) {
-                const legacy = await axios.get(`${url}?${field}=${encodeURIComponent(normalizedPrompt)}`, { timeout: 15000 });
+                const legacy = await client.get(`${url}?${model.field}=${encodeURIComponent(normalizedPrompt)}`, { timeout: 15000 });
                 const legacyText = extractAIText(legacy.data, legacy.status);
                 if (legacyText.trim().length > 3) return legacyText.trim();
             }
@@ -4057,6 +4096,7 @@ module.exports = {
     toggleCommand,
     getToggledList,
     askAI,
+    getAIModelStatuses,
     commandToolCatalog,
     getPendingClarification,
     clearPendingClarification,

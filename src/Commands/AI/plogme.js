@@ -10,7 +10,7 @@ module.exports = {
     alias: ['plg', 'plog'],
     desc: 'PLOGME — internal processing AI: auto-reply chatbot + smart bot control (run/toggle commands, create/edit/delete .js files, fix/test code, reload, dev mode)',
     category: 'AI',
-    usage: '.plogme on | off | mode all|tag|contribute | train <text> | personality <text> | dev on|off | status | memory | clear | remember <fact> | forget <n> | add command <name>: <code> | delete command <name> | help',
+    usage: '.plogme on | off | mode all|tag|contribute | train <text> | personality <text> | dev on|off | status | Docker | memory | clear | remember <fact> | forget <n> | add command <name>: <code> | delete command <name> | help',
 
     execute: async (sock, m, { args, reply, prefix, isOwner, isSudo, isDual }) => {
         const sub = (args[0] || '').toLowerCase();
@@ -54,6 +54,8 @@ module.exports = {
             `│ • .plogme personality <text> (global)
 ` +
             `│ • .plogme status | memory | clear
+` +
+            `│ • .plogme Docker — live status of each fallback model
 ` +
             `│ • .plogme remember <fact> | forget <n>
 │
@@ -165,6 +167,20 @@ module.exports = {
                 const next = arg === 'toggle' ? !plogme.isDev() : arg === 'on';
                 plogme.setDev(next);
                 return reply(`_*🛠️ Developer mode ${next ? 'ON' : 'OFF'}*_`);
+            }
+            case 'docker': {
+                const statuses = await plogme.getAIModelStatuses();
+                const available = statuses.filter(model => model.available).length;
+                const lines = statuses.map(model =>
+                    `│ ${model.available ? '🟢' : '🔴'} ${model.name}: ${model.available ? 'ONLINE' : 'OFFLINE'}` +
+                    (model.httpStatus ? ` · HTTP ${model.httpStatus}` : '')
+                );
+                return reply(
+                    `╭─❍ *PLOGME DOCKER · MODEL STATUS*\n` +
+                    `│ Available: ${available}/${statuses.length}\n` +
+                    `${lines.join('\n')}\n` +
+                    `╰──────────────────`
+                );
             }
             case 'status': {
                 return reply(
