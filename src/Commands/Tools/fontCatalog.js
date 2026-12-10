@@ -17,7 +17,7 @@ function getFontRows(sample = 'CRYSNOVA') {
 async function sendFontList(sock, chat, quoted, title = 'Available Fonts') {
     const rows = getFontRows();
     if (typeof sock.sendList === 'function') {
-        await sock.sendList(chat, title, rows.map(([number, name, preview]) => `${number}. ${name}\n${preview}`), quoted);
+        await sock.sendList(chat, title, rows.map(([number, name, preview]) => `${number}. ${name}\n${preview}`), quoted, { edited: true });
         return true;
     }
     const text = `📚 *${title}*\n\n${rows.map(([number, name, preview]) => `${number}. ${name}\n  ${preview}`).join('\n\n')}`;

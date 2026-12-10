@@ -93,7 +93,7 @@ async function sendPackageInfo(sock, m, name, content) {
     }
     const items = contentAsListItems(content);
     if (typeof sock.sendList === 'function') {
-        await sock.sendList(m.chat, `📦 ${name} • npm info`, items, m);
+        await sock.sendList(m.chat, `📦 ${name} • npm info`, items, m, { edited: true });
         return;
     }
     await sock.sendMessage(m.chat, {

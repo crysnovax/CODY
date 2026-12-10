@@ -132,13 +132,13 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                                 ? action.options
                                 : {};
                             if (action.action === 'send_plogme' && typeof sock.sendPlogmeMessage === 'function') {
-                                await sock.sendPlogmeMessage(action.chat, action.payload, m, options);
+                                await sock.sendPlogmeMessage(action.chat, action.payload, m, { ...options, edited: true });
                                 actionCount++;
                             } else if (action.action === 'send_rich_ai' && typeof sock.sendRichAIResponse === 'function') {
                                 await sock.sendRichAIResponse(action.chat, action.payload, m, options);
                                 actionCount++;
                             } else if (action.action === 'send_new_rich_media' && typeof sock.sendNewRichMedia === 'function') {
-                                await sock.sendNewRichMedia(action.chat, action.payload, m, options);
+                                await sock.sendNewRichMedia(action.chat, action.payload, m, { ...options, edited: true });
                                 actionCount++;
                             }
                         } else if (action.action === 'reply' && typeof action.text === 'string') {

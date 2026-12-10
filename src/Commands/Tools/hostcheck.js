@@ -84,7 +84,7 @@ module.exports = {
             if (response?.status < 200 || response?.status >= 300 || result?.status === false) {
                 throw new Error(result?.message || result?.error || `HTTP ${response?.status || 'unknown'}`);
             }
-            if (typeof sock?.sendHtmlMessage === 'function') return sock.sendHtmlMessage(m.chat, { html: formatHtml(result, domain) }, { quoted: m });
+            if (typeof sock?.sendHtmlMessage === 'function') return sock.sendHtmlMessage(m.chat, { html: formatHtml(result, domain) }, { quoted: m , edited: true});
             return reply(formatPlain(result, domain));
         } catch (error) {
             console.error('[HOSTCHECK]', error.message);

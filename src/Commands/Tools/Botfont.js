@@ -308,7 +308,7 @@ module.exports = {
             for (let i = start; i <= end; i++) {
                 if (fonts[i]) items.push(`${i}. ${fonts[i].name}`);
             }
-            return sock.sendList(m.chat, `📝 CRYSNOVA FONTS • Page ${safePage}/${totalPages}`, items, m);
+            return sock.sendList(m.chat, `📝 CRYSNOVA FONTS • Page ${safePage}/${totalPages}`, items, m, { edited: true });
         }
 
         // ── SET BOT FONT ──

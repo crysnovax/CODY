@@ -87,6 +87,6 @@ x.fillStyle="#00e5ff";x.beginPath();x.arc((player.c+0.5)*cw,(player.r+0.5)*ch,Ma
 }
 reset();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

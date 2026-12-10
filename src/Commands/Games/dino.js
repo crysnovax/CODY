@@ -124,6 +124,6 @@ x.beginPath();x.arc(frog.x*gridW+gridW/2-3,frog.y*gridH+gridH/2-3,2,0,Math.PI*2)
 function loop(){update();draw();requestAnimationFrame(loop)}
 size();reset();loop();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

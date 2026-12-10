@@ -130,6 +130,6 @@ x.fillStyle="#000";x.beginPath();x.arc(a.x-3,a.y-2,2,0,Math.PI*2);x.arc(a.x+3,a.
 function loop(){update();draw();requestAnimationFrame(loop)}
 size();reset();loop();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

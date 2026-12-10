@@ -109,6 +109,6 @@ if(e.code==="ArrowLeft")move("left");if(e.code==="ArrowRight")move("right");
 });
 reset();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

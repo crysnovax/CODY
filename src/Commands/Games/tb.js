@@ -134,6 +134,6 @@ if(alive){drawCar(player.x,player.y,"#00e5ff",true)}
 function loop(){update();draw();requestAnimationFrame(loop)}
 size();reset();loop();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

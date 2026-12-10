@@ -24,7 +24,7 @@ module.exports = {
                 useWebview: true,
                 toast: 'Opening Signal Arcade…',
                 footer: 'Local test / no Worker connected'
-            }, { quoted: m });
+            }, { quoted: m , edited: true});
             await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } });
         } catch (error) {
             console.error('[WEBVIEWTEST ERROR]', error.message);

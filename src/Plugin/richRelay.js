@@ -69,6 +69,7 @@ function installRichTableRelay(sock) {
         return sendPlogmeMessage(jid, content, sendOptions.quoted, {
             ...sendOptions,
             renderRichResponse: true,
+            edited: true,
         });
     };
 
@@ -89,7 +90,7 @@ async function sendRelayRichGrid(sock, jid, grid, options = {}) {
     // Compatibility path for an older plogme runtime. It is intentionally
     // never selected when the relay/edit API is available.
     if (typeof sock?.sendRichButtonGrid === 'function') {
-        return sock.sendRichButtonGrid(jid, grid, options);
+        return sock.sendRichButtonGrid(jid, grid, { ...options, edited: true });
     }
     throw new Error('No relay-backed rich menu method is available. Update plogme/crysnovax-baileys.');
 }

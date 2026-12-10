@@ -111,7 +111,7 @@ function statusText(session) {
 
 async function sendWcgMessage(sock, m, text, reply) {
   if (typeof sock?.sendPlogmeMessage === 'function') {
-    return sock.sendPlogmeMessage(m.chat, { text }, m, { renderRichResponse: true });
+    return sock.sendPlogmeMessage(m.chat, { text }, m, { renderRichResponse: true , edited: true});
   }
   if (typeof sock?.sendMessage === 'function') {
     return sock.sendMessage(m.chat, { text }, { quoted: m });

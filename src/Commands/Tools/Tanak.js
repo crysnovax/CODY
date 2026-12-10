@@ -75,7 +75,7 @@ module.exports = {
                 }
             }
 
-            await sock.sendList(m.chat, '✡️ Books of the Tanakh', items, m);
+            await sock.sendList(m.chat, '✡️ Books of the Tanakh', items, m, { edited: true });
 
             await sock.sendMessage(m.chat, { react: { text: '✨', key: m.key } });
             return;

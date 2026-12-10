@@ -19,6 +19,6 @@ module.exports = {
             return reply(`📋 *No runtime variables set yet*\n\n*Usage:* setvar VARIABLE=VALUE`)
         }
         const entries = keys.map(k => `${k} = ${runtime[k]}`)
-        await sock.sendList(m.chat, `⚙️ Runtime Variables (${keys.length})`, entries, m)
+        await sock.sendList(m.chat, `⚙️ Runtime Variables (${keys.length})`, entries, m, { edited: true })
     }
 }

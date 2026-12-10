@@ -50,6 +50,6 @@ module.exports = {
             text: '## ⓘ Resolved lid/jid',
             copyText: jid,
             copyLabel: jid
-        });
+        , edited: true});
     }
 };

@@ -206,10 +206,10 @@ module.exports = {
                     if (typeof sock.sendRichAIResponse === 'function') {
                         await sock.sendRichAIResponse(m.chat, content, m);
                     } else {
-                        await sock.sendList(m.chat, `📚 Book Search (${start + 1}-${start + slice.length} of ${showing})`, listItems, m);
+                        await sock.sendList(m.chat, `📚 Book Search (${start + 1}-${start + slice.length} of ${showing})`, listItems, m, { edited: true });
                     }
                 } catch (richErr) {
-                    await sock.sendList(m.chat, `📚 Book Search (${start + 1}-${start + slice.length} of ${showing})`, listItems, m);
+                    await sock.sendList(m.chat, `📚 Book Search (${start + 1}-${start + slice.length} of ${showing})`, listItems, m, { edited: true });
                 }
                 await sleep(600);
             }

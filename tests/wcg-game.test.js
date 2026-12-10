@@ -155,7 +155,7 @@ test('PLOGME dispatch uses requested rich-response signature; missing sender saf
   assert.equal(richCalls[0][0], m.chat);
   assert.deepEqual(richCalls[0][1], { text: 'hello' });
   assert.equal(richCalls[0][2], m);
-  assert.deepEqual(richCalls[0][3], { renderRichResponse: true });
+  assert.deepEqual(richCalls[0][3], { renderRichResponse: true, edited: true });
 
   const fallbackCalls = [];
   await wcg.sendWcgMessage({ sendMessage: async (...args) => fallbackCalls.push(args) }, m, 'fallback');

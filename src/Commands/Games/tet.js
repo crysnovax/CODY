@@ -110,6 +110,6 @@ if(piece[r][k]){x.beginPath();x.roundRect((px+k)*bw+1,(py+r)*bh+1,bw-2,bh-2,2);x
 function loop(t){if(alive&&t-lastDrop>500){lastDrop=t;move(0,1)}draw();requestAnimationFrame(loop)}
 size();reset();requestAnimationFrame(loop);
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

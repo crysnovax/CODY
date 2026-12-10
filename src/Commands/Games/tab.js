@@ -81,6 +81,6 @@ x.fillStyle="#fff";x.beginPath();x.arc(ball.x,ball.y,ball.r,0,Math.PI*2);x.fill(
 function loop(){update();draw();requestAnimationFrame(loop)}
 size();reset();loop();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

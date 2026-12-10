@@ -110,7 +110,7 @@ sock.sendRichAIResponse(chat, {"table": {"title": "Stats", "headers": ["Name"], 
 
     assert.deepEqual(plogmeCalls[0][0], context.message.chat);
     assert.deepEqual(plogmeCalls[0][1].sections[0], { type: 'plain', text: 'Plogme hello' });
-    assert.deepEqual(plogmeCalls[0][3], { renderRichResponse: true });
+    assert.deepEqual(plogmeCalls[0][3], { renderRichResponse: true, edited: true });
     assert.deepEqual(plogmeCalls[1][1].richLabel, { text: 'Raw label', variant: 'success' });
     assert.deepEqual(richCalls[0][1].table.rows, [['CODY']]);
     assert.equal(context.replies.length, 0);

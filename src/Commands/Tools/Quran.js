@@ -42,7 +42,7 @@ module.exports = {
                 const items = surahs.map(s =>
                     `${s.number}. ${s.englishName} — ${s.englishNameTranslation} — ${s.name} (${s.numberOfAyahs} ayahs)`
                 );
-                await sock.sendList(m.chat, '☪️ Al-Quran • 114 Surahs', items, m);
+                await sock.sendList(m.chat, '☪️ Al-Quran • 114 Surahs', items, m, { edited: true });
 
                 await sock.sendMessage(m.chat, { react: { text: '🥏', key: m.key } });
                 return;

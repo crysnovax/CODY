@@ -37,7 +37,7 @@ test('catalog sends image-backed horizontal carousel cards with supported button
         image: 'https://cdn.example/coffee.jpg'
     }] });
     assert.equal(calls[0][2], undefined);
-    assert.deepEqual(calls[0][3], { renderRichResponse: true });
+    assert.deepEqual(calls[0][3], { renderRichResponse: true, edited: true });
 });
 
 test('catalog here retries a phone lookup with its mapped LID', async () => {

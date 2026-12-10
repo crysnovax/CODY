@@ -84,6 +84,6 @@ btnP2.onclick=()=>{vsAi=false;btnP2.classList.add("active");btnAi.classList.remo
 rb.onclick=reset;
 reset();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

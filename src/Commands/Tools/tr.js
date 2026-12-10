@@ -39,7 +39,7 @@ module.exports = {
                     `⊹ To: ${lang}`,
                     `⊹ Original: ${text.length > 200 ? text.slice(0, 197) + '...' : text}`,
                     `🌐 Translated: ${translated}`,
-                ], m);
+                ], m, { edited: true });
             }
 
             await sock.sendMessage(m.chat, { react: { text: '✨', key: m.key } });

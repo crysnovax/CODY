@@ -240,7 +240,7 @@ module.exports = {
             const html = formatBanResult(result, number);
 
             if (typeof _sock?.sendHtmlMessage === 'function') {
-                return _sock.sendHtmlMessage(m.chat, { html }, { quoted: m });
+                return _sock.sendHtmlMessage(m.chat, { html }, { quoted: m , edited: true});
             }
 
             const banned = result.banned;

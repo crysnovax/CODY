@@ -8,7 +8,7 @@ module.exports = {
             const all = allVars();
             const rows = Object.keys(all).map(key => `${key} = ${all[key]}`);
             if (!rows.length) return reply('No variables set.');
-            if (typeof sock.sendList === 'function') return sock.sendList(m.chat, 'Runtime Variables', rows, m);
+            if (typeof sock.sendList === 'function') return sock.sendList(m.chat, 'Runtime Variables', rows, m, { edited: true });
             return reply('📋 Variables:\n' + rows.map(row => `• ${row}`).join('\n'));
         }
         const key = args[0].toUpperCase();

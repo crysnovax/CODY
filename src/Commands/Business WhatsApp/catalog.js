@@ -65,7 +65,7 @@ const sendCatalog = async (sock, m, products, nextPageCursor, label, limit, { us
             m.chat,
             { products: productCards },
             undefined,
-            { renderRichResponse: true }
+            { renderRichResponse: true , edited: true}
         );
     } else {
         // Keep a readable fallback for older plogme runtimes.

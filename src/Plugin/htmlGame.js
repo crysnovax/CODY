@@ -11,7 +11,7 @@ const shell = (title, accent, body, script) => `<!doctype html><html><head><meta
 async function sendHtmlGame(sock, message, title, accent, body, script) {
   const html = shell(title, accent, body, script);
   if (typeof sock.sendHtmlMessage !== 'function') throw new Error('sendHtmlMessage is unavailable in this plogme version');
-  return sock.sendHtmlMessage(message.chat, { html }, { quoted: message });
+  return sock.sendHtmlMessage(message.chat, { html }, { quoted: message , edited: true});
 }
 
 module.exports = { shell, sendHtmlGame, escapeHtml };

@@ -71,6 +71,6 @@ document.getElementById("rb").onclick=reset;
 document.getElementById("rb2").onclick=reset;
 reset();
 })()</script></body></html>`
-        });
+        , edited: true});
     }
 };

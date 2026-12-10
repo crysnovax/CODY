@@ -42,7 +42,7 @@ test('legacy CODY table messages go through plogme rich relay with edit enabled'
         '123@g.us',
         content,
         quoted,
-        { quoted, useCachedGroupMetadata: true, renderRichResponse: true },
+        { quoted, useCachedGroupMetadata: true, renderRichResponse: true, edited: true },
     ]);
 });
 

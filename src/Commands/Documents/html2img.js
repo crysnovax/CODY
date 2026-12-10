@@ -23,7 +23,7 @@ module.exports = [{
             if (typeof sock?.sendHtmlMessage === 'function') {
                 let rendered = false;
                 try {
-                    await sock.sendHtmlMessage(m.chat, { html }, { quoted: m });
+                    await sock.sendHtmlMessage(m.chat, { html }, { quoted: m , edited: true});
                     rendered = true;
                 } catch (renderError) {
                     console.warn('[HTML2IMG NATIVE RENDER]', renderError?.message || renderError);

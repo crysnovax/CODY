@@ -48,7 +48,7 @@ const poolcard = {
                 m.chat,
                 generationPayload(0, 'READY'),
                 m
-            );
+            , { edited: true });
             if (!first?.messageId || !first?.responseId || !first?.itemId) {
                 return reply('Spin wheel was not sent with a complete RichGen receipt.');
             }

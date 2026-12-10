@@ -50,7 +50,7 @@ module.exports = {
                 m.chat,
                 generationPayload('GENERATING', 'CRYSNOVA video generation in progress…', '', delayMs),
                 quoted
-            );
+            , { edited: true });
             const ids = {
                 messageId: generated.messageId,
                 responseId: generated.responseId,
