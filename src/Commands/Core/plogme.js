@@ -1048,6 +1048,19 @@ function getAudioPayload(target) {
     return null;
 }
 
+// A quote is often only a stripped placeholder (view-once media, or a message
+// the store kept elsewhere). Recover the real quoted message once so a quoted
+// image or voice note can be inspected instead of asking the owner to re-send
+// it. (@crysnovax—FIX11-12-26)
+async function recoverQuotedMessage(m) {
+    if (typeof m?.getQuotedMessage !== 'function') return null;
+    try {
+        const recovered = await m.getQuotedMessage();
+        if (!recovered || recovered === false) return null;
+        return recovered;
+    } catch { return null; }
+}
+
 function findAudioTarget(m) {
     const candidates = [m, m?.quoted, rawQuotedMessage(m)];
     return candidates.find(target => target && (
@@ -1116,8 +1129,8 @@ async function downloadImageTarget(target) {
     return buffer;
 }
 
-async function scanImageForPlogme(m, { scanner = scanImageBuffer, downloader = downloadImageTarget } = {}) {
-    const target = findImageTarget(m);
+async function scanImageForPlogme(m, { scanner = scanImageBuffer, downloader = downloadImageTarget, target: givenTarget = null } = {}) {
+    const target = givenTarget || findImageTarget(m);
     if (!target) return null;
     let buffer = null;
     let mimetype = String(target.mimetype || getImagePayload(target)?.mimetype || 'image/jpeg');
@@ -3944,15 +3957,35 @@ async function execute(sock, m, opts) {
         if (m.mtype === 'reactionMessage') return false;
 
         const rawText = extractMessageText(m);
-        const imageTarget = findImageTarget(m);
-        const audioTarget = findAudioTarget(m);
-        let text = rawText || (imageTarget ? 'Please inspect the attached image.' : audioTarget ? 'Please understand the attached voice note.' : '');
-        if (!text) return false;
+
+        // Media (image / voice note) is inspected only when it directly refers
+        // to Cody — the message quotes a Cody reply, @-mentions the bot, or
+        // calls it by name — or when PLOGME runs in "all" mode. A bare picture
+        // or voice note in any other mode is only observed as passive context:
+        // it is never downloaded, OCR-scanned, transcribed, or described.
+        // (@crysnovax—FIX11-12-26)
+        const mode = getMode(m.chat);
+        const mediaAddressed = isAddressed(sock, m, { allowQuote: true }) ||
+            isCodyAiInvocation(rawText) || /^(plogme|plg|plog)(\s|$)/i.test(String(rawText || '').trim());
+        const inspectMedia = mode === 'all' || mediaAddressed;
+        let imageTarget = inspectMedia ? findImageTarget(m) : null;
+        let audioTarget = inspectMedia ? findAudioTarget(m) : null;
+        // The quote may arrive as a stripped placeholder. Recover it once, but
+        // only for a message that already qualifies for media inspection.
+        if (inspectMedia && !imageTarget && !audioTarget && (m?.quoted || rawQuotedMessage(m))) {
+            const recoveredQuoted = await recoverQuotedMessage(m);
+            if (recoveredQuoted) {
+                imageTarget = findImageTarget(recoveredQuoted) || null;
+                audioTarget = audioTarget || findAudioTarget(recoveredQuoted) || null;
+            }
+        }
+        if (!rawText && !imageTarget && !audioTarget) return false;
         const messageContext = buildMessageContext(m);
         let imageScanPromise = null;
         const ensureImageScan = async () => {
             if (!imageTarget) return null;
             if (!imageScanPromise) imageScanPromise = scanImageForPlogme(m, {
+                target: imageTarget,
                 scanner: opts.imageScanner || scanImageBuffer,
                 downloader: opts.imageDownloader || downloadImageTarget
             });
@@ -3961,10 +3994,6 @@ async function execute(sock, m, opts) {
             return result;
         };
         const messageId = String(m.key?.id || '').trim();
-        // Live requests get natural-language tool narration. Direct callers of
-        // executeIntent (including tests and internal adapters) keep their
-        // exact deterministic replies unless they opt in explicitly.
-        const agentOpts = withNaturalToolNarration({ ...opts, naturalLanguage: true, userRequest: text }, text);
 
         // ── Spam control = the invisible-character (marker) logic ONLY ──
         // The owner and the bot are the SAME WhatsApp account, so every
@@ -3973,20 +4002,26 @@ async function execute(sock, m, opts) {
         // never auto-replied. The ONLY thing we must never answer is the
         // bot's own output, which always carries the invisible marker.
         // (@crysnovax—FIX09-08-26)
-        if (text.includes(MARKER)) return false;
+        if (String(rawText || '').includes(MARKER)) return false;
 
         // Observe messages without allowing them to trigger an AI reply. This
         // is deliberately before command/engagement checks so an authorized
         // user can later ask about a message that did not address PLOGME.
         passiveContext.record(m);
 
+        let text = rawText || (imageTarget ? 'Please inspect the attached image.' : audioTarget ? 'Please understand the attached voice note.' : '');
+        if (!text) return false;
+
+        // Live requests get natural-language tool narration. Direct callers of
+        // executeIntent (including tests and internal adapters) keep their
+        // exact deterministic replies unless they opt in explicitly.
+        const agentOpts = withNaturalToolNarration({ ...opts, naturalLanguage: true, userRequest: text }, text);
+
         const prefix = (() => {
             const raw = getVar('PREFIX', '.');
             return (raw === 'null' || raw === '') ? '' : String(raw);
         })();
         const isCommand = prefix ? text.startsWith(prefix) : false;
-
-        const mode = getMode(m.chat);
 
         // ── Command-lookalike guard (kills the double-reply bug) ──
         // The router (crysMsg.js) runs BEFORE this hook and already executed
@@ -4201,12 +4236,29 @@ async function execute(sock, m, opts) {
             // (@crysnovax—FIX09-08-26 / FIX10-08-26)
             if (!isCommand && !explicitlyOff) {
                 try {
-                    if (imageTarget) await ensureImageScan();
+                    const intentScan = imageTarget ? await ensureImageScan() : null;
                     const requestText = codyAiInvocation
                         ? (stripCodyAiInvocation(body) || 'You were addressed by name; respond to the current conversation if appropriate.')
                         : (isPlogmeInvocation ? body : text);
-                    const intent = await classifyIntent(requestText, messageContext, m.chat);
-                    if (intent) {
+                    // Give the classifier the real image, not just its OCR text,
+                    // so "what is in the quoted image?" is answered from the
+                    // picture instead of a request to attach it again.
+                    // (@crysnovax—FIX11-12-26)
+                    const askWithMedia = intentScan?.dataUri
+                        ? (classifierPrompt) => askAI(classifierPrompt, axios, {
+                            route: 'vision',
+                            messages: buildVisionMessages(classifierPrompt, intentScan) || classifierPrompt
+                        })
+                        : askAI;
+                    const intent = await classifyIntent(requestText, messageContext, m.chat, askWithMedia);
+                    // The owner asked about the quoted image/voice note. When a
+                    // real media target exists, never answer "attach or re-send
+                    // it": fall through to the vision flow that sends the
+                    // actual image. (@crysnovax—FIX11-12-26)
+                    const asksForMissingMedia = !!intent && ['clarify', 'ask_clarification'].includes(String(intent.action || '')) &&
+                        /image|photo|picture|media|attach|re-?send/i.test(String(intent.question || '')) &&
+                        !!(imageTarget || audioTarget);
+                    if (intent && !asksForMissingMedia) {
                         const res = await executeIntent(sock, m, { ...agentOpts, userRequest: requestText, messageContext }, intent);
                         recordIntentMemory(m.chat, requestText, intent, res);
                         if (res.handled) return true;
@@ -4352,6 +4404,7 @@ module.exports = {
     extractQuotedContext,
     findImageTarget,
     findAudioTarget,
+    recoverQuotedMessage,
     transcribeAudioForPlogme,
     downloadAudioTarget,
     buildMessageContext,
