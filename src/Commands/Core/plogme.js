@@ -401,7 +401,7 @@ async function reportProgress(opts, message) {
 function createReasoningProgress(sock, m, options = {}) {
     const chat = m?.chat;
     const enabled = options.enabled !== false && Boolean(chat) && typeof sock?.sendMessage === 'function';
-    const maxSteps = Math.max(1, Math.min(5, Number(options.maxSteps) || 3));
+    const maxSteps = Math.max(1, Math.min(5, Number(options.maxSteps) || 2));
     const minInterval = Number.isFinite(Number(options.minInterval)) ? Math.max(0, Number(options.minInterval)) : 2500;
     const maxUpdates = Math.max(1, Number(options.maxUpdates) || 10);
     let key = null;
@@ -411,7 +411,10 @@ function createReasoningProgress(sock, m, options = {}) {
     let lastAt = 0;
     let posting = false;
 
-    const render = () => `_🧠 Cody is working — steps so far:_\n${steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`;
+    // The message is only the model's own steps as plain sentences. No fixed
+    // header and no numbering: the chat reads like the model thinking out
+    // loud, not like a status label. (@crysnovax—FIX11-12-26)
+    const render = () => steps.join(' ').slice(-320);
 
     const push = async delta => {
         if (!enabled || !delta) return;
@@ -461,7 +464,8 @@ function createReasoningProgress(sock, m, options = {}) {
         try {
             await sock.sendMessage(chat, { delete: sent });
         } catch {
-            try { await sock.sendMessage(chat, { text: '_✔ Finished._', edit: sent }); } catch {}
+            // Some clients cannot delete. Leave the last natural steps; the
+            // real answer follows as a separate reply.
         }
     };
 

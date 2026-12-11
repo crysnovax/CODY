@@ -141,7 +141,8 @@ test('PLOGME reasoning progress posts short steps and removes its message', asyn
     await progress.push('Then add the days. ');
     await progress.push('Finally, write the answer.');
     assert.ok(sent.length >= 1, 'at least one progress message is posted');
-    assert.match(sent[0].payload.text, /steps so far/i);
+    assert.match(sent[0].payload.text, /First, check the dates/);
+    assert.doesNotMatch(sent[0].payload.text, /Cody is working|steps so far/i, 'the message is natural language only');
     assert.match(sent.at(-1).payload.text, /Finally, write the answer/);
     assert.ok(sent.length <= 4, 'progress updates stay bounded');
     await progress.finish();
