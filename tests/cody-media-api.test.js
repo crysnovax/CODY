@@ -162,6 +162,47 @@ test('generate command sends Lodearink image bytes as the WhatsApp image payload
     assert.match(sent[0][1].caption, /a blue bird/);
 });
 
+test('generate command puts a trailing colour before the object instead of drawing a person', async () => {
+    assert.equal(generate.normalizeImagePrompt('an apple green 🍏'), 'a green apple');
+    assert.equal(generate.normalizeImagePrompt('apple green'), 'a green apple');
+    assert.equal(generate.normalizeImagePrompt('a green apple'), 'a green apple');
+    assert.equal(generate.normalizeImagePrompt('a cute green apple'), 'a cute green apple');
+    assert.equal(generate.wantsPerson('a green apple'), false);
+    assert.equal(generate.wantsPerson('portrait of a woman'), true);
+
+    const sent = [];
+    let usedPrompt = '';
+    const sock = { sendPresenceUpdate: async () => {}, sendMessage: async (...args) => sent.push(args) };
+    const result = await generate.execute(sock, { chat: 'test@s.whatsapp.net' }, {
+        args: ['an', 'apple', 'green', '🍏'],
+        reply: async value => value,
+        imageGenerator: async prompt => {
+            usedPrompt = prompt;
+            return { buffer: Buffer.alloc(256, 5), url: 'https://cdn.example.org/apple.jpg' };
+        }
+    });
+    assert.equal(result, true);
+    assert.match(usedPrompt, /^a green apple/);
+    assert.doesNotMatch(usedPrompt, /portrait/);
+    assert.match(usedPrompt, /no people/i);
+    assert.match(sent[0][1].caption, /a green apple/);
+});
+
+test('generate command keeps a portrait framing when the prompt asks for a person', async () => {
+    let usedPrompt = '';
+    const sock = { sendPresenceUpdate: async () => {}, sendMessage: async () => {} };
+    await generate.execute(sock, { chat: 'test' }, {
+        args: ['portrait', 'of', 'a', 'woman'],
+        reply: async () => {},
+        imageGenerator: async prompt => {
+            usedPrompt = prompt;
+            return { buffer: Buffer.alloc(256, 6), url: 'https://cdn.example.org/woman.jpg' };
+        }
+    });
+    assert.match(usedPrompt, /portrait/);
+    assert.doesNotMatch(usedPrompt, /no people/i);
+});
+
 test('generate command retains Pollinations/Prexzy fallbacks after primary failure', async () => {
     const sent = [];
     const sock = { sendPresenceUpdate: async () => {}, sendMessage: async (...args) => sent.push(args) };
