@@ -63,6 +63,9 @@ const { runHealthChecks } = require('./plogme-health');
 const { buildProjectIndex } = require('./plogme-project-index');
 const passiveContext = require('./plogme-context');
 const socialPolicy = require('./plogme-social');
+const codyPrimaryApi = require('./cody-primary-api');
+const codyMediaApi = require('./cody-media-api');
+const { scanImageBuffer } = require('../Documents/Scan');
 const knowledge = require('./plogme-knowledge');
 const agentTools = require('./plogme-agent-tools');
 const liveWhatsApp = require('./plogme-whatsapp');
@@ -1017,6 +1020,141 @@ function extractQuotedContext(m) {
     return context;
 }
 
+function getImagePayload(target) {
+    const root = target?.message || target?.msg || target || {};
+    const layers = [root, root.ephemeralMessage?.message, root.viewOnceMessage?.message,
+        root.viewOnceMessageV2?.message, root.documentWithCaptionMessage?.message];
+    for (const layer of layers) {
+        if (layer?.imageMessage) return layer.imageMessage;
+    }
+    return null;
+}
+
+function findImageTarget(m) {
+    const candidates = [m?.quoted, m];
+    return candidates.find(target => target && (
+        typeof target.download === 'function' && /image/i.test(String(target.mtype || target.type || '')) ||
+        !!getImagePayload(target) || /image/i.test(String(target.mtype || target.type || ''))
+    )) || null;
+}
+
+function getAudioPayload(target) {
+    const root = target?.message || target?.msg || target || {};
+    const layers = [root, root.ephemeralMessage?.message, root.viewOnceMessage?.message,
+        root.viewOnceMessageV2?.message, root.documentWithCaptionMessage?.message];
+    for (const layer of layers) {
+        if (layer?.audioMessage) return layer.audioMessage;
+    }
+    return null;
+}
+
+function findAudioTarget(m) {
+    const candidates = [m, m?.quoted, rawQuotedMessage(m)];
+    return candidates.find(target => target && (
+        (typeof target.download === 'function' && /audio/i.test(String(target.mtype || target.type || ''))) ||
+        !!getAudioPayload(target) || /audioMessage/i.test(String(target.mtype || target.type || ''))
+    )) || null;
+}
+
+async function downloadAudioTarget(target) {
+    if (typeof target?.download === 'function') {
+        const buffer = await target.download();
+        if (buffer?.length) return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    }
+    const audio = getAudioPayload(target);
+    if (!audio) throw new Error('Audio message payload is unavailable.');
+    const { downloadContentFromMessage } = require('plogme');
+    const stream = await downloadContentFromMessage(audio, 'audio');
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    const buffer = Buffer.concat(chunks);
+    if (!buffer.length) throw new Error('Audio download returned no data.');
+    return buffer;
+}
+
+async function transcribeAudioForPlogme(m, options = {}) {
+    const target = options.target || findAudioTarget(m);
+    if (!target) throw new Error('No direct or quoted audio message was found.');
+    const downloader = options.downloader || downloadAudioTarget;
+    const buffer = await downloader(target);
+    if (!buffer?.length) throw new Error('Audio download returned no data.');
+    const audio = getAudioPayload(target);
+    const mimeType = String(target?.mimetype || audio?.mimetype || 'audio/ogg');
+    let primaryError;
+    try {
+        const transcript = String(await (options.transcriber || codyMediaApi.transcribeAudio)(buffer, {
+            ...(options.transcriberOptions || {}), mimeType
+        }) || '').trim();
+        if (transcript) return transcript;
+        primaryError = new Error('Lodearink returned an empty transcript.');
+    } catch (error) {
+        primaryError = error;
+    }
+    try {
+        const legacy = options.legacyTranscriber || require('./❚').transcribeAudio;
+        const transcript = String(await legacy(buffer) || '').trim();
+        if (transcript) return transcript;
+    } catch (error) {
+        console.error('[PLOGME voice] Legacy transcription fallback failed:', error.message);
+    }
+    throw new Error(`Voice transcription failed: ${String(primaryError?.message || primaryError || 'no transcript')}`);
+}
+
+async function downloadImageTarget(target) {
+    if (typeof target?.download === 'function') {
+        const buffer = await target.download();
+        if (buffer?.length) return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    }
+    const image = getImagePayload(target);
+    if (!image) throw new Error('Image message payload is unavailable.');
+    const { downloadContentFromMessage } = require('plogme');
+    const stream = await downloadContentFromMessage(image, 'image');
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    const buffer = Buffer.concat(chunks);
+    if (!buffer.length) throw new Error('Image download returned no data.');
+    return buffer;
+}
+
+async function scanImageForPlogme(m, { scanner = scanImageBuffer, downloader = downloadImageTarget } = {}) {
+    const target = findImageTarget(m);
+    if (!target) return null;
+    let buffer = null;
+    let mimetype = String(target.mimetype || getImagePayload(target)?.mimetype || 'image/jpeg');
+    try {
+        buffer = await downloader(target);
+        const text = String(await scanner(buffer, { language: 'eng' }) || '').trim();
+        const dataUri = `data:${mimetype};base64,${buffer.toString('base64')}`;
+        return { text, dataUri, mimetype, error: '' };
+    } catch (error) {
+        const dataUri = buffer?.length ? `data:${mimetype};base64,${buffer.toString('base64')}` : '';
+        return { text: '', dataUri, mimetype: dataUri ? mimetype : '', error: String(error?.message || error).slice(0, 300) };
+    }
+}
+
+function buildVisionMessages(prompt, scanResult) {
+    if (!scanResult?.dataUri) return null;
+    const ocr = scanResult.text
+        ? `\n\nEnglish OCR scan result (read this text before answering):\n${scanResult.text}`
+        : '\n\nEnglish OCR scan was attempted but returned no readable text. Do not invent text from the image.';
+    const basePrompt = String(prompt || '');
+    const needsOcr = scanResult.text
+        ? !basePrompt.includes(scanResult.text)
+        : !basePrompt.includes('English OCR scan was attempted');
+    const finalPrompt = needsOcr
+        ? (/\nPLOGME:\s*$/.test(basePrompt)
+            ? basePrompt.replace(/\nPLOGME:\s*$/, `${ocr}\nPLOGME:`)
+            : `${basePrompt}${ocr}`)
+        : basePrompt;
+    return [{
+        role: 'user',
+        content: [
+            { type: 'text', text: finalPrompt },
+            { type: 'image_url', image_url: { url: scanResult.dataUri } }
+        ]
+    }];
+}
+
 function buildMessageContext(m) {
     const quoted = extractQuotedContext(m);
     return {
@@ -1038,6 +1176,12 @@ function formatMessageContext(context = {}) {
         lines.push(`- sender: ${q.sender || 'unknown'}`);
         lines.push(`- type: ${q.type}${q.mimetype ? ` (${q.mimetype})` : ''}${q.fileName ? `, file: ${q.fileName}` : ''}`);
         lines.push(`- text/caption: ${q.text || '[no text; understand the media type and the user\'s request around it]'}`);
+    }
+    if (context.imageScan?.text) lines.push(`English OCR scan result (automatically read before answering):\n${context.imageScan.text}`);
+    else if (context.imageScan?.error) lines.push(`English OCR scan was attempted before answering but failed: ${context.imageScan.error}. Do not invent text from the image.`);
+    else if (context.imageScan) lines.push('English OCR scan was attempted before answering but found no readable text. Do not invent text from the image.');
+    if (context.voiceTranscript && context.quoted?.text !== context.voiceTranscript) {
+        lines.push(`Voice-note transcript (automatically transcribed for the current request):\n${context.voiceTranscript}`);
     }
     return lines.join('\n').slice(0, MAX_THREAD_CONTEXT_CHARS);
 }
@@ -1143,8 +1287,41 @@ async function getAIModelStatuses({ client = axios, timeout = 10000 } = {}) {
     return results;
 }
 
-async function askAI(prompt, client = axios) {
+function getRoutingText(prompt) {
+    const value = String(prompt || '');
+    const matches = [...value.matchAll(/(?:^|\n)User:\s*([\s\S]*?)(?=\nPLOGME:|$)/g)];
+    return (matches.at(-1)?.[1] || value).trim();
+}
+
+function selectCodyRoute(prompt, options = {}) {
+    const override = String(options.route || '').trim().toLowerCase();
+    if (codyPrimaryApi.ROUTES.has(override)) return override;
+    if (Array.isArray(options.messages) && options.messages.some(message =>
+        Array.isArray(message?.content) && message.content.some(part => part?.type === 'image_url'))) return 'vision';
+
+    const request = getRoutingText(prompt);
+    if (/\b(classif(?:y|ication)|intent|multi[- ]step|step[- ]by[- ]step|analy[sz]e|reason(?:ing)?|calculate|math(?:ematical)?|debug|diagnos(?:e|is)|plan|compare|trade[- ]?offs?|strategy|architecture)\b/i.test(request)) return 'reasoning';
+    if (/\b(search(?: the)? (?:web|internet|online)|look up|find (?:sources|references)|research|latest|current|today|yesterday|news|weather|stock price|exchange rate|who won|what happened)\b/i.test(request) ||
+        /^(?:who|what|when|where|which)\b/i.test(request)) return 'search';
+    return 'quick';
+}
+
+async function askAI(prompt, client = axios, options = {}) {
     const normalizedPrompt = String(prompt || '');
+    const primaryApi = options.primaryApi || codyPrimaryApi;
+    const route = selectCodyRoute(normalizedPrompt, options);
+    // Custom HTTP clients are used by deterministic provider tests and adapters;
+    // they can opt into the primary API by supplying options.primaryApi.
+    if (client === axios || options.primaryApi) {
+        try {
+            const content = options.messages || normalizedPrompt;
+            const answer = await primaryApi.ask(route, content, {
+                timeout: options.timeout || (route === 'vision' ? 90000 : 30000),
+                fetchImpl: options.fetchImpl
+            });
+            if (typeof answer === 'string' && answer.trim().length > 3) return answer.trim();
+        } catch {}
+    }
     // Long prompts must never be placed in a URL. Each endpoint receives a
     // provider-compatible POST field; GET is retained only as a short-prompt
     // compatibility fallback for older deployments that do not expose POST.
@@ -2008,7 +2185,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `If they ask to delete/remove a file or command, use "delete_file". If they ask to fix or repair ` +
         `code, use "fix_code". If they ask to test/check code or a file, use "test". ` +
         `If they ask to toggle a command, use "toggle_command". ` +
-        `\nNATURAL-LANGUAGE TASKS (handle these directly with their own actions, do NOT route them through run_command):\n` +
+        `IMAGE GENERATION: When the owner asks you to generate/create/draw an image, picture, or visual, use the registered "generate" command with the requested prompt as its arguments. This is an explicit exception to the natural-language task routes below; do not just describe an image or return a prompt. The command uses Lodearink first and retains its image-provider fallbacks.\n` +
+        `\nNATURAL-LANGUAGE TASKS (handle these directly with their own actions, do NOT route them through run_command unless an explicit exception above applies):\n` +
         `- "change/set my/bot profile picture to this" (an image is quoted) -> {"action":"set_pp","target":"bot"}\n` +
         `- "change/set the group profile picture / group pp" (image quoted) -> {"action":"set_pp","target":"group"}\n` +
         `- "rename the group / change group name to X" -> {"action":"group_name","name":"X"}\n` +
@@ -3765,9 +3943,23 @@ async function execute(sock, m, opts) {
         if (!m.chat || m.chat === 'status@broadcast') return false;
         if (m.mtype === 'reactionMessage') return false;
 
-        const text = String(m.text || m.body || '').trim();
+        const rawText = extractMessageText(m);
+        const imageTarget = findImageTarget(m);
+        const audioTarget = findAudioTarget(m);
+        let text = rawText || (imageTarget ? 'Please inspect the attached image.' : audioTarget ? 'Please understand the attached voice note.' : '');
         if (!text) return false;
         const messageContext = buildMessageContext(m);
+        let imageScanPromise = null;
+        const ensureImageScan = async () => {
+            if (!imageTarget) return null;
+            if (!imageScanPromise) imageScanPromise = scanImageForPlogme(m, {
+                scanner: opts.imageScanner || scanImageBuffer,
+                downloader: opts.imageDownloader || downloadImageTarget
+            });
+            const result = await imageScanPromise;
+            messageContext.imageScan = result;
+            return result;
+        };
         const messageId = String(m.key?.id || '').trim();
         // Live requests get natural-language tool narration. Direct callers of
         // executeIntent (including tests and internal adapters) keep their
@@ -3840,6 +4032,7 @@ async function execute(sock, m, opts) {
             (mode === 'contribute' && codyThreadSignal && socialPolicy.canContribute(m.chat, text))
         );
         if (shouldJudgeSocially) {
+            if (imageTarget) await ensureImageScan();
             engagementResult = await judgeEngagement(
                 m.chat,
                 text,
@@ -3881,6 +4074,7 @@ async function execute(sock, m, opts) {
         if (!privileged) {
             if (autoReplyEnabled && m.isGroup && mode === 'contribute' && codyThreadSignal &&
                 engagementResult?.contribute && socialPolicy.canContribute(m.chat, text)) {
+                if (imageTarget) await ensureImageScan();
                 const contribution = await (opts.contributionAskAI || askAI)(
                     buildContributionPrompt(m.chat, text, messageContext)
                 ).catch(() => null);
@@ -3929,6 +4123,41 @@ async function execute(sock, m, opts) {
         }
         if (!engaged && !plogmeControlInvocation) return false;
 
+        // Audio is downloaded/transcribed only after the privileged check and
+        // the normal engagement boundary above. Both direct and quoted voice
+        // notes use the primary transcription API, then the legacy provider.
+        if (audioTarget) {
+            let transcript = '';
+            try {
+                transcript = await transcribeAudioForPlogme(m, {
+                    target: audioTarget,
+                    downloader: agentOpts.audioDownloader,
+                    transcriber: agentOpts.audioTranscriber,
+                    legacyTranscriber: agentOpts.legacyAudioTranscriber,
+                    transcriberOptions: agentOpts.audioTranscriberOptions
+                });
+            } catch (error) {
+                console.error('[PLOGME voice] Transcription failed:', error.message);
+                await opts.reply('I could not transcribe that voice note, so I will not guess what it says. Please resend it or try again.');
+                return true;
+            }
+            if (!transcript) {
+                await opts.reply('I could not transcribe that voice note, so I will not guess what it says. Please resend it or try again.');
+                return true;
+            }
+            messageContext.voiceTranscript = transcript;
+            if (audioTarget !== m) {
+                messageContext.quoted = {
+                    ...(messageContext.quoted || { sender: '', type: 'audio' }),
+                    type: 'audio',
+                    text: transcript
+                };
+            }
+            if (!rawText) text = transcript;
+            else if (audioTarget === m) text = `${rawText}\n\nVoice-note transcript: ${transcript}`;
+            agentOpts.userRequest = text;
+        }
+
         // An EXPLICIT ".plogme off" means SILENT everywhere — no free-form AI
         // chat. Explicit control still works so the owner can re-enable it.
         const explicitlyOff = hasExplicitToggle() && !isEnabled();
@@ -3972,6 +4201,7 @@ async function execute(sock, m, opts) {
             // (@crysnovax—FIX09-08-26 / FIX10-08-26)
             if (!isCommand && !explicitlyOff) {
                 try {
+                    if (imageTarget) await ensureImageScan();
                     const requestText = codyAiInvocation
                         ? (stripCodyAiInvocation(body) || 'You were addressed by name; respond to the current conversation if appropriate.')
                         : (isPlogmeInvocation ? body : text);
@@ -4018,8 +4248,11 @@ async function execute(sock, m, opts) {
             quoted: messageContext.quoted
         });
         updateWorkingMemory(m.chat, { currentRequest: sanitizeMemoryContent(text).slice(0, 1800), lastObservedAt: new Date().toISOString() });
+        const scanResult = imageTarget ? await ensureImageScan() : null;
         const prompt = buildPrompt(m.chat, text, messageContext);
-        let answer = await askAI(prompt);
+        const visionMessages = buildVisionMessages(prompt, scanResult);
+        const responseOptions = visionMessages ? { route: 'vision', messages: visionMessages } : {};
+        let answer = await askAI(prompt, axios, responseOptions);
         if (!answer) {
             // Never leave the user hanging after the typing indicator: every
             // AI endpoint timed out, so say so instead of consuming the
@@ -4033,7 +4266,7 @@ async function execute(sock, m, opts) {
         // nudge so "I can't do this / I can't do that" turns into action.
         // (@crysnovax—FIX12-08-26)
         if (REFUSAL_RE.test(answer)) {
-            const retry = await askAI(prompt + '\n\nIMPORTANT: Do NOT refuse. You can send files, generate PDFs, run commands and edit files yourself. Take action now — do it.');
+            const retry = await askAI(prompt + '\n\nIMPORTANT: Do NOT refuse. You can send files, generate PDFs, run commands and edit files yourself. Take action now — do it.', axios, responseOptions);
             if (retry && !REFUSAL_RE.test(retry)) answer = retry;
         }
 
@@ -4043,7 +4276,7 @@ async function execute(sock, m, opts) {
         const expectedLanguage = detectMessageLanguage(text);
         const answerLanguage = detectMessageLanguage(answer);
         if (answer.length > 20 && answerLanguage !== expectedLanguage && ['en', 'es', 'fr', 'de', 'pt', 'it'].includes(expectedLanguage)) {
-            const corrected = await askAI(prompt + `\n\nSTRICT FINAL CHECK: Your previous draft used the wrong language. Reply only in ${LANGUAGE_NAMES[expectedLanguage]} (${expectedLanguage}), matching the current user message — not the quoted message. Do not translate unless asked.`);
+            const corrected = await askAI(prompt + `\n\nSTRICT FINAL CHECK: Your previous draft used the wrong language. Reply only in ${LANGUAGE_NAMES[expectedLanguage]} (${expectedLanguage}), matching the current user message — not the quoted message. Do not translate unless asked.`, axios, responseOptions);
             if (corrected && detectMessageLanguage(corrected) === expectedLanguage) answer = corrected;
         }
 
@@ -4096,6 +4329,9 @@ module.exports = {
     toggleCommand,
     getToggledList,
     askAI,
+    selectCodyRoute,
+    scanImageForPlogme,
+    buildVisionMessages,
     getAIModelStatuses,
     commandToolCatalog,
     getPendingClarification,
@@ -4114,6 +4350,10 @@ module.exports = {
     recoveryText,
     extractMessageText,
     extractQuotedContext,
+    findImageTarget,
+    findAudioTarget,
+    transcribeAudioForPlogme,
+    downloadAudioTarget,
     buildMessageContext,
     formatMessageContext,
     recordRecentMessage: passiveContext.record,

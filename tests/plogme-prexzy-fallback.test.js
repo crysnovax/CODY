@@ -23,6 +23,7 @@ for (const scenario of [
 ]) {
     test(`PLOGME askAI falls back to ${scenario.name} using its configured POST field`, async () => {
         const calls = [];
+        const primaryCalls = [];
         const client = {
             post: async (url, body) => {
                 calls.push({ url, body });
@@ -32,8 +33,16 @@ for (const scenario of [
             get: async () => { throw new Error('GET should not be needed'); }
         };
 
-        const answer = await plogme.askAI('hello from the regression test', client);
+        const answer = await plogme.askAI('hello from the regression test', client, {
+            primaryApi: {
+                ask: async (route, content) => {
+                    primaryCalls.push({ route, content });
+                    throw new Error('Cody primary API unavailable');
+                }
+            }
+        });
         assert.equal(answer, scenario.name === 'AI Chat Zag' ? 'Zag reply' : 'Nemotron reply');
+        assert.deepEqual(primaryCalls, [{ route: 'quick', content: 'hello from the regression test' }]);
         assert.equal(calls.at(-1).url, `${PREXZY}${scenario.path}`);
         assert.deepEqual(calls.at(-1).body, { [scenario.field]: 'hello from the regression test' });
         assert.equal(calls.some(call => call.url.endsWith('/ai/ch')), true);

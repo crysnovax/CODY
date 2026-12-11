@@ -1,1 +1,85 @@
-const a0_0x3311b8=a0_0x5e15;function a0_0x5e15(_0x3ab7f6,_0x5d5222){_0x3ab7f6=_0x3ab7f6-0x1c9;const _0x41004b=a0_0x4100();let _0x5e154e=_0x41004b[_0x3ab7f6];return _0x5e154e;}function a0_0x4100(){const _0x6edb48=['NORMAL',',\x20portrait,\x20centered,\x20ultra\x20HD,\x20highly\x20detailed,\x20sharp\x20focus','length','arraybuffer','20194920htDENN','get','data','full',')*\x0a📝\x20','from','129430mzxSMc','chat','[Generate]\x20Pollinations\x20failed,\x20trying\x20fallback...','axios','sendMessage','2505008gEhJEY','300XOsDkO','\x0a🜲\x20PRO','aiimg','233700TXXMea','🖼️\x20Usage:\x0a.generate\x20<prompt>\x0a.generate\x20full\x20<prompt>','1117217isrDSb','https://image.pollinations.ai/prompt','log','gen','?width=','https://apis.prexzyvilla.site/ai/realistic?prompt=','&height=','2mGyybN','4514820PzZJAS','trim','🎨\x20*AI\x20Generated\x20(','2218349yRacru','toLowerCase','_*𓄄\x20Failed\x20to\x20generate\x20image*_','18gaqQKt','shift','generate','&nologo=true','sendPresenceUpdate','exports'];a0_0x4100=function(){return _0x6edb48;};return a0_0x4100();}(function(_0x5744d2,_0xba8e42){const _0x493b38=a0_0x5e15,_0x488c95=_0x5744d2();while(!![]){try{const _0x37af4f=-parseInt(_0x493b38(0x1d8))/0x1*(parseInt(_0x493b38(0x1df))/0x2)+parseInt(_0x493b38(0x1e0))/0x3+parseInt(_0x493b38(0x1d6))/0x4+parseInt(_0x493b38(0x1cd))/0x5*(-parseInt(_0x493b38(0x1d3))/0x6)+parseInt(_0x493b38(0x1e3))/0x7+-parseInt(_0x493b38(0x1d2))/0x8*(parseInt(_0x493b38(0x1e6))/0x9)+parseInt(_0x493b38(0x1f0))/0xa;if(_0x37af4f===_0xba8e42)break;else _0x488c95['push'](_0x488c95['shift']());}catch(_0x4a6016){_0x488c95['push'](_0x488c95['shift']());}}}(a0_0x4100,0xd272b));const axios=require(a0_0x3311b8(0x1d0)),POLLINATIONS_URL=a0_0x3311b8(0x1d9);module[a0_0x3311b8(0x1eb)]={'name':a0_0x3311b8(0x1e8),'alias':[a0_0x3311b8(0x1db),a0_0x3311b8(0x1d5)],'desc':'Generate\x20HD\x20AI\x20images','category':'AI','execute':async(_0x5d11f3,_0x2ca9cd,{args:_0x1bcdf9,reply:_0x5defd3})=>{const _0x46a484=a0_0x3311b8;try{if(!_0x1bcdf9[_0x46a484(0x1ee)])return _0x5defd3(_0x46a484(0x1d7));let _0x56ed77=![];_0x1bcdf9[0x0][_0x46a484(0x1e4)]()===_0x46a484(0x1ca)&&(_0x56ed77=!![],_0x1bcdf9[_0x46a484(0x1e7)]());const _0x1e5c4d=_0x1bcdf9['join']('\x20')[_0x46a484(0x1e1)]();if(!_0x1e5c4d)return _0x5defd3('_*✘\x20Give\x20a\x20valid\x20prompt*_');await _0x5d11f3[_0x46a484(0x1ea)]('composing',_0x2ca9cd['chat']);let _0x48b9a5;_0x56ed77?_0x48b9a5=_0x1e5c4d+',\x20full\x20body,\x20wide\x20shot,\x20full\x20frame,\x208k,\x20ultra\x20HD,\x20highly\x20detailed,\x20cinematic\x20lighting,\x20sharp\x20focus':_0x48b9a5=_0x1e5c4d+_0x46a484(0x1ed);try{const _0x453456=POLLINATIONS_URL+'/'+encodeURIComponent(_0x48b9a5)+_0x46a484(0x1dc)+(_0x56ed77?0x500:0x400)+_0x46a484(0x1de)+(_0x56ed77?0x2d0:0x400)+_0x46a484(0x1e9),_0xedd15c=await axios[_0x46a484(0x1f1)](_0x453456,{'responseType':_0x46a484(0x1ef),'timeout':0x7530});if(_0xedd15c[_0x46a484(0x1c9)]&&_0xedd15c['data'][_0x46a484(0x1ee)]>0x1f4){await _0x5d11f3[_0x46a484(0x1d1)](_0x2ca9cd[_0x46a484(0x1ce)],{'image':Buffer[_0x46a484(0x1cc)](_0xedd15c[_0x46a484(0x1c9)]),'caption':_0x46a484(0x1e2)+(_0x56ed77?'FULL':_0x46a484(0x1ec))+_0x46a484(0x1cb)+_0x1e5c4d+_0x46a484(0x1d4)},{'quoted':_0x2ca9cd});return;}}catch(_0x1c11b1){console[_0x46a484(0x1da)](_0x46a484(0x1cf));}const _0x3c7e1b='blurry,\x20low\x20quality,\x20bad\x20anatomy,\x20extra\x20limbs,\x20deformed,\x20distorted\x20face,\x20ugly,\x20cropped',_0x45a62b=_0x46a484(0x1dd)+encodeURIComponent(_0x48b9a5)+'&negative_prompt='+encodeURIComponent(_0x3c7e1b);await _0x5d11f3['sendMessage'](_0x2ca9cd['chat'],{'image':{'url':_0x45a62b},'caption':_0x46a484(0x1e2)+(_0x56ed77?'FULL':'NORMAL')+_0x46a484(0x1cb)+_0x1e5c4d+'\x20🆓'},{'quoted':_0x2ca9cd});}catch(_0x542228){console['error'](_0x542228),_0x5defd3(_0x46a484(0x1e5));}}};
+'use strict';
+
+const axios = require('axios');
+const { generateImage: generateWithLodearink } = require('../Core/cody-media-api');
+
+const POLLINATIONS_URL = 'https://image.pollinations.ai/prompt';
+const PREXZY_IMAGE_URL = 'https://apis.prexzyvilla.site/ai/realistic?prompt=';
+const NEGATIVE_PROMPT = 'blurry, low quality, bad anatomy, extra limbs, deformed, distorted face, ugly, cropped';
+
+async function generateFallback(prompt, { full = false, client = axios } = {}) {
+    const width = full ? 1280 : 1024;
+    const height = full ? 720 : 1024;
+    const pollinationsUrl = `${POLLINATIONS_URL}/${encodeURIComponent(prompt)}?width=${width}&height=${height}&nologo=true`;
+    try {
+        const response = await client.get(pollinationsUrl, { responseType: 'arraybuffer', timeout: 30000 });
+        const buffer = Buffer.from(response?.data || []);
+        if (buffer.length > 100) return { buffer, url: pollinationsUrl };
+    } catch (error) {
+        console.error('[Generate] Pollinations fallback failed:', error.message);
+    }
+
+    const prexzyUrl = `${PREXZY_IMAGE_URL}${encodeURIComponent(prompt)}&negative_prompt=${encodeURIComponent(NEGATIVE_PROMPT)}`;
+    return { url: prexzyUrl };
+}
+
+module.exports = {
+    name: 'generate',
+    alias: ['gen', 'aiimg'],
+    desc: 'Generate HD AI images from a prompt',
+    category: 'AI',
+    usage: '.generate [full] <prompt>',
+
+    execute: async (sock, m, { args = [], reply, imageGenerator = generateWithLodearink, fallbackClient = axios } = {}) => {
+        try {
+            if (!args.length) return reply('🖼️ Usage:\n.generate <prompt>\n.generate full <prompt>');
+            const full = String(args[0] || '').toLowerCase() === 'full';
+            const promptParts = full ? args.slice(1) : args;
+            const prompt = promptParts.join(' ').trim();
+            if (!prompt) return reply('_*✘ Give a valid image prompt*_');
+
+            await sock.sendPresenceUpdate('composing', m.chat).catch(() => {});
+            const style = full
+                ? ', full body, wide shot, full frame, 8k, ultra HD, highly detailed, cinematic lighting, sharp focus'
+                : ', portrait, centered, ultra HD, highly detailed, sharp focus';
+            let generated = null;
+            try {
+                generated = await imageGenerator(prompt + style);
+            } catch (error) {
+                console.error('[Generate] Lodearink image API failed; trying fallback:', error.message);
+            }
+
+            if (generated?.buffer?.length > 100) {
+                await sock.sendMessage(m.chat, {
+                    image: generated.buffer,
+                    mimetype: generated.mimetype || 'image/jpeg',
+                    caption: `🎨 *AI Generated (${full ? 'FULL' : 'NORMAL'})*\n\n📝 ${prompt}\n\n⚉ CRYSNOVA AI`
+                }, { quoted: m });
+                return true;
+            }
+
+            const fallback = await generateFallback(prompt + style, { full, client: fallbackClient });
+            if (fallback.buffer?.length > 100) {
+                await sock.sendMessage(m.chat, {
+                    image: fallback.buffer,
+                    mimetype: 'image/jpeg',
+                    caption: `🎨 *AI Generated (${full ? 'FULL' : 'NORMAL'})*\n\n📝 ${prompt}\n\n⚉ CRYSNOVA AI`
+                }, { quoted: m });
+                return true;
+            }
+            if (fallback.url) {
+                await sock.sendMessage(m.chat, {
+                    image: { url: fallback.url },
+                    caption: `🎨 *AI Generated (${full ? 'FULL' : 'NORMAL'})*\n\n📝 ${prompt}\n\n⚉ CRYSNOVA AI`
+                }, { quoted: m });
+                return true;
+            }
+            return reply('_*𓄄 Failed to generate image*_');
+        } catch (error) {
+            console.error('[Generate] Image generation failed:', error.message);
+            return reply('_*𓄄 Failed to generate image*_');
+        }
+    },
+
+    generateFallback
+};
