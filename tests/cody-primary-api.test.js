@@ -64,6 +64,90 @@ test('PLOGME tries Cody API first and returns its answer without calling fallbac
     assert.equal(fallbackCalls.length, 0);
 });
 
+test('Cody primary API reads streamed reasoning deltas and returns the final answer', async () => {
+    const steps = [];
+    const sse = [
+        'data: {"choices":[{"delta":{"reasoning_content":"First, check the dates."}}]}',
+        '',
+        'data: {"choices":[{"delta":{"reasoning_content":" Then add the days."}}]}',
+        '',
+        'data: {"choices":[{"delta":{"content":"The answer "}}]}',
+        '',
+        'data: {"choices":[{"delta":{"content":"is 4."}}]}',
+        '',
+        'data: [DONE]',
+        ''
+    ].join('\n');
+    const answer = await codyApi.completeStream('reasoning', [{ role: 'user', content: 'hi' }], {
+        onReasoning: delta => steps.push(delta),
+        fetchImpl: async (url, init) => {
+            assert.equal(url, 'https://cody.crysnovax.com/reasoning');
+            assert.equal(JSON.parse(init.body).stream, true);
+            return { ok: true, status: 200, text: async () => sse };
+        }
+    });
+    assert.equal(answer, 'The answer is 4.');
+    assert.deepEqual(steps, ['First, check the dates.', ' Then add the days.']);
+});
+
+test('Cody primary API accepts one JSON answer when the endpoint ignores streaming', async () => {
+    const answer = await codyApi.completeStream('reasoning', [{ role: 'user', content: 'hi' }], {
+        fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ choices: [{ message: { content: 'Plain answer' } }] })
+        })
+    });
+    assert.equal(answer, 'Plain answer');
+});
+
+test('PLOGME streams the reasoning route when a progress sink is supplied', async () => {
+    const calls = [];
+    const deltas = [];
+    const answer = await plogme.askAI('User: Compare these options and explain the trade-offs.\nPLOGME:', {
+        post: async () => { throw new Error('fallback must not run'); },
+        get: async () => { throw new Error('fallback must not run'); }
+    }, {
+        onReasoning: delta => deltas.push(delta),
+        primaryApi: {
+            ask: async () => { calls.push('ask'); return 'Non-streamed answer'; },
+            completeStream: async (route, _content, options) => {
+                calls.push(route);
+                options.onReasoning('Thinking.');
+                return 'Streamed answer';
+            }
+        }
+    });
+    assert.equal(answer, 'Streamed answer');
+    assert.deepEqual(calls, ['reasoning']);
+    assert.deepEqual(deltas, ['Thinking.']);
+});
+
+test('PLOGME reasoning progress posts short steps and removes its message', async () => {
+    const sent = [];
+    let clock = 0;
+    const sock = {
+        sendMessage: async (chat, payload) => {
+            sent.push({ chat, payload });
+            return { key: { id: 'progress-1', remoteJid: chat } };
+        }
+    };
+    const progress = plogme.createReasoningProgress(sock, { chat: 'chat@s.whatsapp.net' }, {
+        minInterval: 0,
+        maxSteps: 2
+    });
+    clock += 1;
+    await progress.push('First, check the dates. ');
+    await progress.push('Then add the days. ');
+    await progress.push('Finally, write the answer.');
+    assert.ok(sent.length >= 1, 'at least one progress message is posted');
+    assert.match(sent[0].payload.text, /steps so far/i);
+    assert.match(sent.at(-1).payload.text, /Finally, write the answer/);
+    assert.ok(sent.length <= 4, 'progress updates stay bounded');
+    await progress.finish();
+    assert.ok(sent.at(-1).payload.delete, 'the progress message is removed at the end');
+});
+
 test('PLOGME includes English OCR text in both vision input and message context', async () => {
     const image = Buffer.from('image bytes');
     let scannedLanguage;

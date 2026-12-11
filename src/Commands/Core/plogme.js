@@ -394,6 +394,80 @@ async function reportProgress(opts, message) {
         if (typeof opts?.reply === 'function') return await opts.reply(String(message));
     } catch {}
 }
+// Show the steps the reasoning model is taking without dumping its raw chain
+// of thought into the chat. Only short, finished sentences go into one
+// WhatsApp message, edited in place, at most every few seconds. The message is
+// removed when the real answer arrives. (@crysnovax—FIX11-12-26)
+function createReasoningProgress(sock, m, options = {}) {
+    const chat = m?.chat;
+    const enabled = options.enabled !== false && Boolean(chat) && typeof sock?.sendMessage === 'function';
+    const maxSteps = Math.max(1, Math.min(5, Number(options.maxSteps) || 3));
+    const minInterval = Number.isFinite(Number(options.minInterval)) ? Math.max(0, Number(options.minInterval)) : 2500;
+    const maxUpdates = Math.max(1, Number(options.maxUpdates) || 10);
+    let key = null;
+    let buffer = '';
+    let steps = [];
+    let updates = 0;
+    let lastAt = 0;
+    let posting = false;
+
+    const render = () => `_🧠 Cody is working — steps so far:_\n${steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`;
+
+    const push = async delta => {
+        if (!enabled || !delta) return;
+        buffer += String(delta);
+        const parts = buffer.split(/(?<=[.!?])\s+|\n+/);
+        buffer = parts.pop() || '';
+        // A delta can end exactly on the full stop; that sentence is complete
+        // even though split() left it in the buffer.
+        if (/[.!?]\s*$/.test(buffer)) {
+            parts.push(buffer);
+            buffer = '';
+        }
+        for (const part of parts) {
+            const text = part.replace(/\s+/g, ' ').replace(/^(?:user|assistant|step\s*\d+)\s*:?\s*/i, '').trim();
+            if (text.length < 12) continue;
+            const step = text.length > 90 ? `${text.slice(0, 87).trim()}…` : text;
+            if (!steps.includes(step)) steps.push(step);
+            if (steps.length > maxSteps) steps = steps.slice(-maxSteps);
+        }
+        if (!steps.length || updates >= maxUpdates || posting) return;
+        const now = Date.now();
+        if (now - lastAt < minInterval) return;
+        lastAt = now;
+        updates += 1;
+        posting = true;
+        try {
+            if (!key) {
+                const sent = await sock.sendMessage(chat, { text: render() }, { quoted: m });
+                key = sent?.key || null;
+            } else {
+                await sock.sendMessage(chat, { text: render(), edit: key });
+            }
+        } catch {
+            // Some clients cannot edit or delete a message. Stop posting rather
+            // than delay the real answer with failing round trips.
+            key = null;
+            updates = maxUpdates;
+        } finally {
+            posting = false;
+        }
+    };
+
+    const finish = async () => {
+        if (!enabled || !key) return;
+        const sent = key;
+        key = null;
+        try {
+            await sock.sendMessage(chat, { delete: sent });
+        } catch {
+            try { await sock.sendMessage(chat, { text: '_✔ Finished._', edit: sent }); } catch {}
+        }
+    };
+
+    return { push, finish, enabled };
+}
+
 function recoveryText(value, limit = 1800) {
     return String(value || '')
         .replace(/(api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
@@ -1337,10 +1411,21 @@ async function askAI(prompt, client = axios, options = {}) {
     if (client === axios || options.primaryApi) {
         try {
             const content = options.messages || normalizedPrompt;
-            const answer = await primaryApi.ask(route, content, {
-                timeout: options.timeout || (route === 'vision' ? 90000 : 30000),
-                fetchImpl: options.fetchImpl
-            });
+            // The reasoning route streams its steps. When a progress sink is
+            // supplied, read the stream so the chat can show them live; every
+            // other route keeps the single request. (@crysnovax—FIX11-12-26)
+            const streaming = route === 'reasoning' && typeof options.onReasoning === 'function' &&
+                typeof primaryApi.completeStream === 'function';
+            const answer = streaming
+                ? await primaryApi.completeStream(route, Array.isArray(content) ? content : [{ role: 'user', content: String(content || '') }], {
+                    timeout: options.timeout || 60000,
+                    fetchImpl: options.fetchImpl,
+                    onReasoning: options.onReasoning
+                })
+                : await primaryApi.ask(route, content, {
+                    timeout: options.timeout || (route === 'vision' ? 90000 : 30000),
+                    fetchImpl: options.fetchImpl
+                });
             if (typeof answer === 'string' && answer.trim().length > 3) return answer.trim();
         } catch {}
     }
@@ -4365,9 +4450,27 @@ async function execute(sock, m, opts) {
         const scanResult = imageTarget ? await ensureImageScan() : null;
         const prompt = buildPrompt(m.chat, text, messageContext);
         const visionMessages = buildVisionMessages(prompt, scanResult);
-        const responseOptions = visionMessages ? { route: 'vision', messages: visionMessages } : {};
+        // Reasoning work shows its steps while it runs so the chat is not
+        // silent for a minute. Vision/search answers stay a single reply.
+        // (@crysnovax—FIX11-12-26)
+        const reasoningProgress = !visionMessages && opts.reasoningProgress !== false &&
+            selectCodyRoute(prompt) === 'reasoning'
+            ? createReasoningProgress(sock, m, opts.reasoningProgressOptions)
+            : null;
+        const responseOptions = {
+            ...(visionMessages ? { route: 'vision', messages: visionMessages } : {}),
+            ...(reasoningProgress?.enabled
+                ? { onReasoning: delta => { reasoningProgress.push(delta).catch(() => {}); } }
+                : {})
+        };
+        const retryOptions = visionMessages ? { route: 'vision', messages: visionMessages } : {};
         const answerStartedAt = Date.now();
-        let answer = await (opts.chatAskAI || askAI)(prompt, axios, responseOptions);
+        let answer;
+        try {
+            answer = await (opts.chatAskAI || askAI)(prompt, axios, responseOptions);
+        } finally {
+            await reasoningProgress?.finish();
+        }
         console.log(`[PLOGME timing] answer ${Date.now() - answerStartedAt}ms${visionMessages ? ' (vision)' : ''}`);
         if (!answer) {
             // Never leave the user hanging after the typing indicator: every
@@ -4382,7 +4485,7 @@ async function execute(sock, m, opts) {
         // nudge so "I can't do this / I can't do that" turns into action.
         // (@crysnovax—FIX12-08-26)
         if (REFUSAL_RE.test(answer)) {
-            const retry = await askAI(prompt + '\n\nIMPORTANT: Do NOT refuse. You can send files, generate PDFs, run commands and edit files yourself. Take action now — do it.', axios, responseOptions);
+            const retry = await askAI(prompt + '\n\nIMPORTANT: Do NOT refuse. You can send files, generate PDFs, run commands and edit files yourself. Take action now — do it.', axios, retryOptions);
             if (retry && !REFUSAL_RE.test(retry)) answer = retry;
         }
 
@@ -4392,7 +4495,7 @@ async function execute(sock, m, opts) {
         const expectedLanguage = detectMessageLanguage(text);
         const answerLanguage = detectMessageLanguage(answer);
         if (answer.length > 20 && answerLanguage !== expectedLanguage && ['en', 'es', 'fr', 'de', 'pt', 'it'].includes(expectedLanguage)) {
-            const corrected = await askAI(prompt + `\n\nSTRICT FINAL CHECK: Your previous draft used the wrong language. Reply only in ${LANGUAGE_NAMES[expectedLanguage]} (${expectedLanguage}), matching the current user message — not the quoted message. Do not translate unless asked.`, axios, responseOptions);
+            const corrected = await askAI(prompt + `\n\nSTRICT FINAL CHECK: Your previous draft used the wrong language. Reply only in ${LANGUAGE_NAMES[expectedLanguage]} (${expectedLanguage}), matching the current user message — not the quoted message. Do not translate unless asked.`, axios, retryOptions);
             if (corrected && detectMessageLanguage(corrected) === expectedLanguage) answer = corrected;
         }
 
@@ -4509,6 +4612,7 @@ module.exports = {
     searchWorkspace,
     environmentSnapshot,
     reportProgress,
+    createReasoningProgress,
     naturalizeToolMessage,
     withNaturalToolNarration,
     extractAIText,

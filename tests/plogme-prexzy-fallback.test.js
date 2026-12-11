@@ -43,8 +43,11 @@ for (const scenario of [
         });
         assert.equal(answer, scenario.name === 'AI Chat Zag' ? 'Zag reply' : 'Nemotron reply');
         assert.deepEqual(primaryCalls, [{ route: 'quick', content: 'hello from the regression test' }]);
-        assert.equal(calls.at(-1).url, `${PREXZY}${scenario.path}`);
-        assert.deepEqual(calls.at(-1).body, { [scenario.field]: 'hello from the regression test' });
+        // Fallback models are tried in parallel, so the matching POST can be
+        // any call — find it instead of assuming it finished last.
+        const target = calls.find(call => call.url === `${PREXZY}${scenario.path}`);
+        assert.ok(target, `${scenario.name} must receive a POST`);
+        assert.deepEqual(target.body, { [scenario.field]: 'hello from the regression test' });
         assert.equal(calls.some(call => call.url.endsWith('/ai/ch')), true);
     });
 }
