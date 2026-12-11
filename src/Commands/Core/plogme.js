@@ -373,45 +373,95 @@ function libraryCapabilityIndex(limit = 40) {
     return found;
 }
 
-async function researchWeb(query, limit = 3) {
+function extractSourceUrls(text, limit = 6) {
+    const urls = String(text || '').match(/https?:\/\/[^\s<>"')\]]+/g) || [];
+    return [...new Set(urls.map(url => url.replace(/[.,;:]+$/, '')))].slice(0, limit);
+}
+
+// The CODY primary API has a real /search route with live web grounding.
+// DuckDuckGo HTML scraping alone often returns a captcha page from a
+// datacenter IP, which made Cody say "no sources were found". Ask the route
+// first and keep DuckDuckGo only as an extra excerpt source.
+// (@crysnovax—FIX11-12-26)
+async function codyWebSearch(query) {
+    const answer = await codyPrimaryApi.ask('search', [
+        {
+            role: 'system',
+            content: 'You are CODY web search. Search the live web and answer with current facts. Be concise. End with a line SOURCES: followed by the source URLs you used, one per line.'
+        },
+        { role: 'user', content: String(query || '') }
+    ], { timeout: 45000 });
+    const urls = extractSourceUrls(answer);
+    const body = String(answer).replace(/\n?\*{0,2}SOURCES:?\*{0,2}[\s\S]*$/i, '').trim() || String(answer).trim();
+    return { answer: body, urls };
+}
+
+async function researchWeb(query, limit = 3, deps = {}) {
     const q = String(query || '').trim();
-    if (!q) return { query: q, sources: [] };
-    const responseResult = await runWithRecovery({
-        action: 'web search',
-        operation: () => fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } }),
-        alternatives: [
-            () => fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } })
-        ],
-        maxAttempts: 2,
-        retryable: true,
-        verify: response => response?.ok === true
-    });
-    if (!responseResult.ok) throw new Error(responseResult.error);
-    const response = responseResult.value;
-    const html = await response.text();
-    const links = [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, limit);
-    const clean = value => String(value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
-    const sources = [];
-    for (const match of links) {
-        const url = match[1];
-        try {
-            const pageResult = await runWithRecovery({
-                action: `source ${sources.length + 1} fetch`,
-                operation: () => fetch(url, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) }),
-                alternatives: [
-                    () => fetch(`${url}${url.includes('?') ? '&' : '?'}_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) })
-                ],
-                maxAttempts: 2,
-                retryable: true,
-                verify: page => page?.ok === true
-            });
-            if (!pageResult.ok) throw new Error(pageResult.error);
-            const page = pageResult.value;
-            const body = clean((await page.text()).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')).replace(/\s+/g, ' ').slice(0, 5000);
-            sources.push({ title: clean(match[2]), url, excerpt: body });
-        } catch { sources.push({ title: clean(match[2]), url, excerpt: '' }); }
+    if (!q) return { query: q, sources: [], answer: '' };
+    const searchRoute = typeof deps.search === 'function' ? deps.search : codyWebSearch;
+    const fetchImpl = typeof deps.fetch === 'function' ? deps.fetch : fetch;
+
+    let route = null;
+    try {
+        route = await searchRoute(q);
+    } catch (error) {
+        console.error('[PLOGME] CODY /search route failed:', error.message);
     }
-    return { query: q, sources };
+
+    const sources = [];
+    const addSource = source => {
+        if (!source?.url || sources.some(item => item.url === source.url)) return;
+        sources.push(source);
+    };
+    for (const url of route?.urls || []) {
+        let title = url;
+        try { title = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+        addSource({ title, url, excerpt: '' });
+    }
+
+    let searchError = null;
+    try {
+        const responseResult = await runWithRecovery({
+            action: 'web search',
+            operation: () => fetchImpl(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } }),
+            alternatives: [
+                () => fetchImpl(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' } })
+            ],
+            maxAttempts: 2,
+            retryable: true,
+            verify: response => response?.ok === true
+        });
+        if (!responseResult.ok) throw new Error(responseResult.error);
+        const response = responseResult.value;
+        const html = await response.text();
+        const links = [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, limit);
+        const clean = value => String(value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
+        for (const match of links) {
+            const url = match[1];
+            try {
+                const pageResult = await runWithRecovery({
+                    action: `source ${sources.length + 1} fetch`,
+                    operation: () => fetchImpl(url, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) }),
+                    alternatives: [
+                        () => fetchImpl(`${url}${url.includes('?') ? '&' : '?'}_plogme_retry=1`, { headers: { 'user-agent': 'CODY-PLOGME/1.0' }, signal: AbortSignal.timeout(12000) })
+                    ],
+                    maxAttempts: 2,
+                    retryable: true,
+                    verify: page => page?.ok === true
+                });
+                if (!pageResult.ok) throw new Error(pageResult.error);
+                const page = pageResult.value;
+                const body = clean((await page.text()).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')).replace(/\s+/g, ' ').slice(0, 5000);
+                addSource({ title: clean(match[2]), url, excerpt: body });
+            } catch { addSource({ title: clean(match[2]), url, excerpt: '' }); }
+        }
+    } catch (error) {
+        searchError = error;
+    }
+
+    if (searchError && !route?.answer && !sources.length) throw searchError;
+    return { query: q, sources: sources.slice(0, Math.max(limit, 3)), answer: route?.answer || '' };
 }
 const { sendRelayRichGrid } = require('../../Plugin/richRelay');
 
@@ -3436,14 +3486,26 @@ async function executeIntent(sock, m, opts, intent) {
                 const query = String(intent.query || intent.text || '').trim();
                 if (!query) { await opts.reply('_✘ Tell me what to search for on the web_'); return { handled: true }; }
                 try {
-                    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-                    const response = await axios.get(url, { timeout: 15000, headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
-                    const html = String(response.data || '');
-                    const matches = [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, 5);
-                    const clean = value => String(value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").trim();
-                    const lines = matches.map((match, i) => `${i + 1}. ${clean(match[2])}\n${match[1]}`);
-                    await opts.reply(lines.length ? `_*🌐 Web results for* _\`${query.slice(0, 80)}\`_\n${lines.join('\n')}` : '_*🌐 Search completed, but no results were returned.*_');
-                    logOp('search_web', `${query.slice(0, 100)} (${lines.length} results)`);
+                    // Real search first. DuckDuckGo HTML is only a fallback; a
+                    // blocked scrape must not turn into "no results".
+                    const route = await codyWebSearch(query).catch(error => {
+                        console.error('[PLOGME] CODY /search route failed:', error.message);
+                        return null;
+                    });
+                    if (route?.answer) {
+                        const sourceLines = route.urls.map((url, i) => `${i + 1}. ${url}`).join('\n');
+                        await opts.reply(`_*🌐 Web: ${query.slice(0, 80)}*_\n${route.answer}${sourceLines ? `\n\n*Sources:*\n${sourceLines}` : ''}`);
+                        logOp('search_web', `${query.slice(0, 100)} (/search route)`);
+                    } else {
+                        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+                        const response = await axios.get(url, { timeout: 15000, headers: { 'user-agent': 'CODY-PLOGME/1.0' } });
+                        const html = String(response.data || '');
+                        const matches = [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, 5);
+                        const clean = value => String(value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").trim();
+                        const lines = matches.map((match, i) => `${i + 1}. ${clean(match[2])}\n${match[1]}`);
+                        await opts.reply(lines.length ? `_*🌐 Web results for* _\`${query.slice(0, 80)}\`_\n${lines.join('\n')}` : '_*🌐 I could not reach a web source for that question right now.*_');
+                        logOp('search_web', `${query.slice(0, 100)} (${lines.length} results)`);
+                    }
                 } catch (err) {
                     await opts.reply(`_✘ Web search failed:_ ${err.message}`);
                 }
@@ -3493,7 +3555,8 @@ async function executeIntent(sock, m, opts, intent) {
                     try {
                         const research = await researchWeb(`${request} ${rawUrl}`, 3);
                         const sourceText = research.sources.filter(source => source.excerpt).map((source, i) => `SOURCE ${i + 1}: ${source.title}\nURL: ${source.url}\nEXCERPT: ${source.excerpt.slice(0, 1800)}`).join('\n\n');
-                        if (sourceText) analysis = await (opts.askAI || askAI)(`Answer the user request from the following live source evidence only. If evidence is insufficient, say so clearly and do not invent claims. Cite the source URLs.\n\nUser request: ${request}\n\n${sourceText}`);
+                        if (research.answer) analysis = research.answer;
+                        else if (sourceText) analysis = await (opts.askAI || askAI)(`Answer the user request from the following live source evidence only. If evidence is insufficient, say so clearly and do not invent claims. Cite the source URLs.\n\nUser request: ${request}\n\n${sourceText}`);
                     } catch (error) { await reportProgress(opts, `Alternate web research also failed: ${recoveryText(error)}`); }
                 }
                 const fallback = normalizeFetchedDocument(body).slice(0, 4000) || '_The response body was empty._';
@@ -4057,9 +4120,10 @@ async function executeIntent(sock, m, opts, intent) {
                 const query = String(intent.query || intent.topic || intent.request || '').trim();
                 if (!query) { await opts.reply('_✘ Provide a research question or source comparison request_'); return { handled: true, verified: false }; }
                 const research = await researchWeb(query, 3);
-                const claims = research.sources.map((source, index) => ({ claim: source.excerpt.slice(0, 500), source: source.url, title: source.title, confidence: source.excerpt ? 'medium' : 'low', index: index + 1 }));
-                const result = { ok: claims.length > 0, query, claims, sources: research.sources.map(source => ({ title: source.title, url: source.url })) };
-                await opts.reply(`_*Evidence report: ${query}*_\n${claims.map(item => `[${item.index}] ${item.claim}\n${item.source}`).join('\n\n') || '_No evidence found._'}`);
+                const claims = research.sources.filter(source => source.excerpt).map((source, index) => ({ claim: source.excerpt.slice(0, 500), source: source.url, title: source.title, confidence: 'medium', index: index + 1 }));
+                const result = { ok: claims.length > 0 || Boolean(research.answer), query, answer: research.answer, claims, sources: research.sources.map(source => ({ title: source.title, url: source.url })) };
+                const body = research.answer || claims.map(item => `[${item.index}] ${item.claim}\n${item.source}`).join('\n\n');
+                await opts.reply(`_*Evidence report: ${query}*_\n${body || '_No evidence found._'}`);
                 return { handled: true, verified: true, outputs: result };
             }
 
@@ -4112,13 +4176,20 @@ async function executeIntent(sock, m, opts, intent) {
             case 'research_web': {
                 const query = String(intent.query || intent.topic || '').trim();
                 if (!query) { await opts.reply('_✘ Tell me what to research_'); return { handled: true }; }
-                await reportProgress(opts, `researching ${query.slice(0, 100)} and extracting source passages…`);
+                await reportProgress(opts, `searching the web for ${query.slice(0, 100)}…`);
                 try {
                     const research = await researchWeb(query, 3);
-                    if (!research.sources.length) { await opts.reply('_*🌐 Research completed, but no sources were found.*_'); return { handled: true }; }
-                    const sourceText = research.sources.map((source, i) => `SOURCE ${i + 1}: ${source.title}\nURL: ${source.url}\nEXCERPT: ${source.excerpt.slice(0, 1800)}`).join('\n\n');
-                    const synthesis = await askAI(`Research question: ${query}\n\nUse the sources below. Return a concise answer, distinguish facts from uncertainty, and cite sources as [1], [2], [3].\n\n${sourceText}`);
-                    await opts.reply(`_*🌐 Research: ${query}*_\n\n${synthesis || research.sources.map((source, i) => `[${i + 1}] ${source.title}\n${source.url}`).join('\n\n')}\n\n*Sources:*\n${research.sources.map((source, i) => `[${i + 1}] ${source.url}`).join('\n')}`);
+                    if (!research.sources.length && !research.answer) {
+                        await opts.reply('_*🌐 I could not reach a web source for that question right now.*_');
+                        return { handled: true, verified: false };
+                    }
+                    const excerptText = research.sources.filter(source => source.excerpt).map((source, i) => `SOURCE ${i + 1}: ${source.title}\nURL: ${source.url}\nEXCERPT: ${source.excerpt.slice(0, 1800)}`).join('\n\n');
+                    const synthesis = research.answer || (excerptText
+                        ? await askAI(`Research question: ${query}\n\nUse the sources below. Return a concise answer, distinguish facts from uncertainty, and cite sources as [1], [2], [3].\n\n${excerptText}`)
+                        : '');
+                    const parts = [`_*🌐 Research: ${query}*_`, synthesis || research.sources.map((source, i) => `[${i + 1}] ${source.title}`).join('\n')];
+                    if (research.sources.length) parts.push(`*Sources:*\n${research.sources.map((source, i) => `[${i + 1}] ${source.url}`).join('\n')}`);
+                    await opts.reply(parts.join('\n\n'));
                     if (opts.missionId) { missions.addEvent(opts.missionId, 'verified', `Research completed with ${research.sources.length} sources`); missions.updateMission(opts.missionId, { status: 'completed' }); }
                 } catch (error) {
                     if (opts.missionId) missions.recordError(opts.missionId, error);
@@ -4871,6 +4942,9 @@ module.exports = {
     writeFileWithAgentFix,
     walkWorkspace,
     searchWorkspace,
+    researchWeb,
+    codyWebSearch,
+    extractSourceUrls,
     environmentSnapshot,
     reportProgress,
     createReasoningProgress,
