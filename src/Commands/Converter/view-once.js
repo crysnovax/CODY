@@ -498,9 +498,27 @@ module.exports = {
       if (!found) {
         const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *Cody AI*\n│ ✘ No supported text or media found.\n╰──────────────────');
-        if (cmd === vvpCmd) await sock.sendMessage(sender, { text });
-        else await sock.sendMessage(m.chat, { text }, { quoted: m });
-        await sock.sendMessage(m.chat, { react: { text: '🪼', key: m.key } }).catch(() => {});
+        if (cmd === vvpCmd) {
+        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
+        const mediaType = found?.type || '';
+        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
+        await sock.sendInteractiveContactCard(m.chat, {
+            title: '```𖠃 Cody AI ⚉```',
+            body: '',
+            video: {
+                url: videoUrl
+            },
+            footer: footer,
+            buttonParams: {
+                signup_id: 'test-signup-001',
+                subscription_timestamp: '1793181029',
+                promo_code: 'TEST_ONLY'
+            }
+        }, { quoted: m });
+        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
+        return;
+      } else await sock.sendMessage(m.chat, { text }, { quoted: m });
+        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
         return;
       }
       const type = found.type;
@@ -535,8 +553,23 @@ module.exports = {
       if (!payload) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Unsupported type.\n╰──────────────────');
 
       if (cmd === vvpCmd) {
-        await sock.sendMessage(sender, payload);
-        await sock.sendMessage(m.chat, { react: { text: '🪼', key: m.key } }).catch(() => {});
+        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
+        const mediaType = found?.type || '';
+        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
+        await sock.sendInteractiveContactCard(m.chat, {
+            title: '```𖠃 Cody AI ⚉```',
+            body: '',
+            video: {
+                url: videoUrl
+            },
+            footer: footer,
+            buttonParams: {
+                signup_id: 'test-signup-001',
+                subscription_timestamp: '1793181029',
+                promo_code: 'TEST_ONLY'
+            }
+        }, { quoted: m });
+        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
         return;
       }
 
