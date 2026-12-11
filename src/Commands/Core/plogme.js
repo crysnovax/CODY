@@ -4290,16 +4290,19 @@ async function execute(sock, m, opts) {
         // untagged message is a continuation or request for Cody AI. This is
         // deliberately after passive recording and authorization, so ordinary
         // users remain silent and the model receives bounded live context.
+        // The engagement judge may only widen a reply in "tag" mode, where an
+        // untagged follow-up counts as a continuation. In "contribute" mode a
+        // judge verdict never opens a full reply: only a direct address does
+        // (mention, quote, or "Cody"). The 15-minute thread signal used to let
+        // any question after a Cody reply get answered, which made contribute
+        // behave like mode all. (@crysnovax—FIX12-11-26)
         let proactiveEngagement = false;
-        const allowProactiveEngagement = mode !== 'contribute' || codyThreadSignal;
-        if (autoReplyEnabled && m.isGroup && allowProactiveEngagement && (mode === 'all' || !engaged)) {
+        if (autoReplyEnabled && m.isGroup && mode === 'tag' && !engaged) {
             if (!engagementResult) engagementResult = await judgeEngagement(
                 m.chat, text, messageContext, agentOpts.engagementAskAI || askAI
             );
-            if (!engaged) {
-                proactiveEngagement = engagementResult.engage;
-                engaged = proactiveEngagement;
-            }
+            proactiveEngagement = engagementResult.engage === true;
+            engaged = proactiveEngagement;
         }
         if (!engaged && !plogmeControlInvocation) return false;
 
