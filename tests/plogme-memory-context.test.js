@@ -241,8 +241,9 @@ test('engagement judge receives recent context and accepts only explicit engage 
     assert.equal(plogme.parseEngagementDecision('{"engage":false}'), false);
     assert.equal(plogme.parseEngagementDecision('not json'), false);
     assert.deepEqual(plogme.parseEngagementResult('{"engage":true,"funny":true,"reaction":"😂"}'), {
-        engage: true, contribute: false, funny: true, reaction: '😂'
+        engage: true, directed: false, contribute: false, funny: true, reaction: '😂'
     });
+    assert.equal(plogme.parseEngagementResult('{"engage":true,"directed":true}').directed, true);
     assert.equal(plogme.parseEngagementResult('{"contribute":true}').contribute, true);
     assert.equal(plogme.parseEngagementResult('{"funny":true,"reaction":"💣"}').reaction, '');
     plogme.clearRecentMessages(contextChat);
