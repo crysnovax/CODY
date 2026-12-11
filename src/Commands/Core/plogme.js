@@ -3820,11 +3820,43 @@ async function executeIntent(sock, m, opts, intent) {
             }
 
             case 'inspect_media': {
+                const mediaPrompt = String(intent.prompt || intent.query || 'Inspect this media and report actionable details.');
                 const inspector = opts.inspectMedia || sock.inspectMedia || sock.describeMedia;
-                if (typeof inspector !== 'function') { await opts.reply('_✘ Multimodal inspection is not connected in this runtime yet. The tool contract is ready; provide an image/video/audio/document inspector callback._'); return { handled: true }; }
-                const result = await inspector(m.quoted || m, { prompt: intent.prompt || intent.query || 'Inspect this media and report actionable details.' });
-                await opts.reply(String(result || '_No media observations returned._'));
-                return { handled: true };
+                if (typeof inspector === 'function') {
+                    const result = await inspector(m.quoted || m, { prompt: mediaPrompt });
+                    await opts.reply(String(result || '_No media observations returned._'));
+                    return { handled: true, verified: true };
+                }
+                // The live runtime has no injected inspector. Use the built-in
+                // pipeline instead of refusing: download the image once, OCR
+                // it, and ask the vision route with the real picture.
+                // (@crysnovax—FIX11-12-26)
+                let mediaTarget = findImageTarget(m) || null;
+                if (!mediaTarget) {
+                    const recovered = await recoverQuotedMessage(m);
+                    mediaTarget = recovered ? findImageTarget(recovered) || null : null;
+                }
+                if (!mediaTarget) {
+                    await opts.reply('_✘ I found no image in that message or in the message it quotes._');
+                    return { handled: true, verified: false };
+                }
+                const mediaScan = await scanImageForPlogme(m, {
+                    target: mediaTarget,
+                    scanner: opts.imageScanner || scanImageBuffer,
+                    downloader: opts.imageDownloader || downloadImageTarget
+                });
+                const mediaVision = buildVisionMessages(mediaPrompt, mediaScan);
+                if (!mediaVision) {
+                    await opts.reply(`_✘ I could not read that image._${mediaScan?.error ? ` ${mediaScan.error}` : ''}`);
+                    return { handled: true, verified: false };
+                }
+                const observation = await (opts.inspectMediaAskAI || askAI)(mediaPrompt, axios, { route: 'vision', messages: mediaVision });
+                if (!observation) {
+                    await opts.reply('_✘ The vision model returned no answer. Please try again._');
+                    return { handled: true, verified: false };
+                }
+                await opts.reply(String(observation));
+                return { handled: true, verified: true };
             }
 
             case 'create_tool': {
@@ -4258,7 +4290,14 @@ async function execute(sock, m, opts) {
                     const asksForMissingMedia = !!intent && ['clarify', 'ask_clarification'].includes(String(intent.action || '')) &&
                         /image|photo|picture|media|attach|re-?send/i.test(String(intent.question || '')) &&
                         !!(imageTarget || audioTarget);
-                    if (intent && !asksForMissingMedia) {
+                    // "inspect_media" with a real target is handled by the
+                    // vision chat flow below, which sends the picture itself.
+                    // Letting the intent run first produced the old
+                    // "Multimodal inspection is not connected" reply.
+                    // (@crysnovax—FIX11-12-26)
+                    const delegatesToMediaFlow = !!intent && String(intent.action || '') === 'inspect_media' &&
+                        !!(imageTarget || audioTarget);
+                    if (intent && !asksForMissingMedia && !delegatesToMediaFlow) {
                         const res = await executeIntent(sock, m, { ...agentOpts, userRequest: requestText, messageContext }, intent);
                         recordIntentMemory(m.chat, requestText, intent, res);
                         if (res.handled) return true;

@@ -72,6 +72,45 @@ test('a stripped quoted image is recovered from the store and scanned', async ()
     assert.match(scan.dataUri, /^data:image\/jpeg;base64,/);
 });
 
+test('inspect_media uses the built-in vision pipeline when no inspector is injected', async () => {
+    // The live runtime never injects an inspector callback. The intent must
+    // still read the quoted image through the vision route instead of
+    // replying "Multimodal inspection is not connected".
+    let replied = '';
+    let visionMessages = null;
+    const m = {
+        chat,
+        isGroup: true,
+        sender: 'owner@s.whatsapp.net',
+        message: { extendedTextMessage: { text: 'plogme inspect media' } },
+        key: { id: `inspect-${process.pid}` },
+        quoted: {
+            mtype: 'imageMessage',
+            message: { imageMessage: { mimetype: 'image/jpeg' } },
+            download: async () => Buffer.from('jpeg')
+        }
+    };
+    const res = await plogme.executeIntent(
+        { sendMessage: async () => {} },
+        m,
+        {
+            reply: async (value) => { replied = String(value); },
+            authorized: true,
+            imageScanner: async () => 'MODEL PICKER SCREEN',
+            imageDownloader: async () => Buffer.from('jpeg'),
+            inspectMediaAskAI: async (prompt, client, options) => {
+                visionMessages = options.messages;
+                return 'The screen shows a model picker.';
+            }
+        },
+        { action: 'inspect_media', prompt: 'What is in this image?' }
+    );
+    assert.equal(res.handled, true);
+    assert.match(replied, /model picker/i, 'the reply must come from the vision model');
+    assert.ok(Array.isArray(visionMessages), 'the vision route must receive image messages');
+    assert.ok(visionMessages[0].content.some(part => part.type === 'image_url'), 'the real image must be sent');
+});
+
 test('tag mode does not transcribe a bare voice note that never refers to Cody', async () => {
     plogme.setMode(chat, 'tag');
     plogme.setEnabled(chat, true);
