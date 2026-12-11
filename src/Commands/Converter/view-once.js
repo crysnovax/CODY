@@ -499,13 +499,16 @@ module.exports = {
         const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ No supported text or media found.\n╰──────────────────');
         if (cmd === vvpCmd) {
+        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
+        const mediaType = found?.type || '';
+        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
         await sock.sendInteractiveContactCard(m.chat, {
             title: '```𖠃 Cody AI ⚉```',
             body: '',
             video: {
-                url: 'https://qu.ax/ftieg'
+                url: videoUrl
             },
-            footer: 'vv • img',
+            footer: footer,
             buttonParams: {
                 signup_id: 'test-signup-001',
                 subscription_timestamp: '1793181029',
@@ -550,13 +553,16 @@ module.exports = {
       if (!payload) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Unsupported type.\n╰──────────────────');
 
       if (cmd === vvpCmd) {
+        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
+        const mediaType = found?.type || '';
+        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
         await sock.sendInteractiveContactCard(m.chat, {
             title: '```𖠃 Cody AI ⚉```',
             body: '',
             video: {
-                url: 'https://qu.ax/ftieg'
+                url: videoUrl
             },
-            footer: 'vv • img',
+            footer: footer,
             buttonParams: {
                 signup_id: 'test-signup-001',
                 subscription_timestamp: '1793181029',
