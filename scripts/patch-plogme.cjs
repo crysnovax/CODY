@@ -54,12 +54,6 @@ const patches = [
     to: "        // CODY intentionally permits viewing/liking the connected account's own status.\n"
   },
   {
-    id: 'status-author-jid-fields',
-    file: 'lib/Socket/status-actions.js',
-    from: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.remoteJidAlt, key?.remoteJid, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.remoteJidAlt, status?.sender, status?.from];\n",
-    to: "    const candidates = isPrimaryRemoteStatus\n        ? [key?.participant, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from]\n        : [key?.participant, key?.remoteJid, key?.participantAlt, key?.senderPn, key?.senderLid, key?.remoteJidAlt, key?.remoteJid, key?.sender, key?.from, status?.sender, status?.from];\n"
-  },
-  {
     id: 'mex-newsletter-framed-response',
     file: 'lib/Socket/mex.js',
     from: "        const data = JSON.parse(child.content.toString());",
@@ -77,12 +71,6 @@ const patches = [
     file: 'lib/Socket/messages-send.js',
     from: "            const message = buildRichLabelMessage(content);\n            await relayMessage(jid, message, options);\n            return message;",
     to: "            const fullMsg = await generateWAMessageFromContent(jid, buildRichLabelMessage(content), {\n                logger,\n                userJid: authState.creds.me?.id,\n                messageId: options.messageId || generateMessageIDV2(authState.creds.me?.id || jid),\n                ...options\n            });\n            await relayRichMessage(jid, fullMsg, options);\n            return fullMsg.message;"
-  },
-  {
-    id: 'rich-bot-plan-uses-edit-relay',
-    file: 'lib/Socket/messages-send.js',
-    from: "        await relayMessage(jid, fullMsg.message, { messageId: fullMsg.key.id, useCachedGroupMetadata: options.useCachedGroupMetadata, statusJidList: options.statusJidList });\n        return fullMsg;",
-    to: "        await relayRichMessage(jid, fullMsg, options);\n        return fullMsg;"
   }
 ];
 
