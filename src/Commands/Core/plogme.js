@@ -1168,6 +1168,15 @@ function buildVisionMessages(prompt, scanResult) {
     }];
 }
 
+// A media request belongs to the vision/voice chat flow, not to an intent that
+// was written from text alone. "chat" and "inspect_media" both fall through
+// when a real image or voice note is present; every other action (set_pp,
+// kick, run_command, ...) keeps its own handler. (@crysnovax—FIX12-12-26)
+function delegatesMediaRequest(intent, mediaTarget) {
+    if (!intent || !mediaTarget) return false;
+    return ['inspect_media', 'chat'].includes(String(intent.action || ''));
+}
+
 function buildMessageContext(m) {
     const quoted = extractQuotedContext(m);
     return {
@@ -1338,7 +1347,10 @@ async function askAI(prompt, client = axios, options = {}) {
     // Long prompts must never be placed in a URL. Each endpoint receives a
     // provider-compatible POST field; GET is retained only as a short-prompt
     // compatibility fallback for older deployments that do not expose POST.
-    for (const model of PLOGME_AI_MODELS) {
+    // The endpoints are tried in parallel: a dead or slow endpoint must not
+    // stack its 15s timeout in front of the next one (that made replies take
+    // 60-100 seconds). The first usable answer wins. (@crysnovax—FIX12-12-26)
+    const attemptModel = async model => {
         const url = `${PREXZY}${model.path}`;
         try {
             const res = await client.post(url, { [model.field]: normalizedPrompt }, { timeout: 15000 });
@@ -1350,7 +1362,19 @@ async function askAI(prompt, client = axios, options = {}) {
                 if (legacyText.trim().length > 3) return legacyText.trim();
             }
         } catch {}
-    }
+        return null;
+    };
+    const modelAnswer = await new Promise(resolve => {
+        let pending = PLOGME_AI_MODELS.length;
+        if (!pending) return resolve(null);
+        for (const model of PLOGME_AI_MODELS) {
+            attemptModel(model).then(value => {
+                if (value) return resolve(value);
+                if (--pending === 0) resolve(null);
+            }).catch(() => { if (--pending === 0) resolve(null); });
+        }
+    });
+    if (modelAnswer) return modelAnswer;
 
     // GROQ fallback — only when a key is configured (@crysnovax—FIX09-08-26)
     try {
@@ -4268,21 +4292,17 @@ async function execute(sock, m, opts) {
             // (@crysnovax—FIX09-08-26 / FIX10-08-26)
             if (!isCommand && !explicitlyOff) {
                 try {
-                    const intentScan = imageTarget ? await ensureImageScan() : null;
+                    if (imageTarget) await ensureImageScan();
                     const requestText = codyAiInvocation
                         ? (stripCodyAiInvocation(body) || 'You were addressed by name; respond to the current conversation if appropriate.')
                         : (isPlogmeInvocation ? body : text);
-                    // Give the classifier the real image, not just its OCR text,
-                    // so "what is in the quoted image?" is answered from the
-                    // picture instead of a request to attach it again.
-                    // (@crysnovax—FIX11-12-26)
-                    const askWithMedia = intentScan?.dataUri
-                        ? (classifierPrompt) => askAI(classifierPrompt, axios, {
-                            route: 'vision',
-                            messages: buildVisionMessages(classifierPrompt, intentScan) || classifierPrompt
-                        })
-                        : askAI;
-                    const intent = await classifyIntent(requestText, messageContext, m.chat, askWithMedia);
+                    // The classifier reads the OCR text and caption; the real
+                    // picture is sent once, by the vision chat flow below. Two
+                    // image round trips used to add 30-90 seconds per reply.
+                    // (@crysnovax—FIX12-12-26)
+                    const classifyStartedAt = Date.now();
+                    const intent = await (opts.classifyIntent || classifyIntent)(requestText, messageContext, m.chat);
+                    console.log(`[PLOGME timing] classify ${Date.now() - classifyStartedAt}ms`);
                     // The owner asked about the quoted image/voice note. When a
                     // real media target exists, never answer "attach or re-send
                     // it": fall through to the vision flow that sends the
@@ -4295,8 +4315,11 @@ async function execute(sock, m, opts) {
                     // Letting the intent run first produced the old
                     // "Multimodal inspection is not connected" reply.
                     // (@crysnovax—FIX11-12-26)
-                    const delegatesToMediaFlow = !!intent && String(intent.action || '') === 'inspect_media' &&
-                        !!(imageTarget || audioTarget);
+                    // A plain "chat" intent with a real image or voice note
+                    // must not answer from the caption alone: the media flow
+                    // sends the picture (or transcript) to the model instead.
+                    // (@crysnovax—FIX12-12-26)
+                    const delegatesToMediaFlow = delegatesMediaRequest(intent, imageTarget || audioTarget);
                     if (intent && !asksForMissingMedia && !delegatesToMediaFlow) {
                         const res = await executeIntent(sock, m, { ...agentOpts, userRequest: requestText, messageContext }, intent);
                         recordIntentMemory(m.chat, requestText, intent, res);
@@ -4343,7 +4366,9 @@ async function execute(sock, m, opts) {
         const prompt = buildPrompt(m.chat, text, messageContext);
         const visionMessages = buildVisionMessages(prompt, scanResult);
         const responseOptions = visionMessages ? { route: 'vision', messages: visionMessages } : {};
-        let answer = await askAI(prompt, axios, responseOptions);
+        const answerStartedAt = Date.now();
+        let answer = await (opts.chatAskAI || askAI)(prompt, axios, responseOptions);
+        console.log(`[PLOGME timing] answer ${Date.now() - answerStartedAt}ms${visionMessages ? ' (vision)' : ''}`);
         if (!answer) {
             // Never leave the user hanging after the typing indicator: every
             // AI endpoint timed out, so say so instead of consuming the
@@ -4444,6 +4469,7 @@ module.exports = {
     findImageTarget,
     findAudioTarget,
     recoverQuotedMessage,
+    delegatesMediaRequest,
     transcribeAudioForPlogme,
     downloadAudioTarget,
     buildMessageContext,
