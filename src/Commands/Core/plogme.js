@@ -681,6 +681,57 @@ async function naturalizeToolMessage(message, options = {}) {
     return fallback;
 }
 
+// Run owner-supplied JavaScript INSIDE the bot process so the live `sock`,
+// `m`, chat and reply helpers exist. A child `node -e` has none of them, which
+// is why `await sock.sendMessage(...)` used to fail with "sock is not
+// defined". Top-level await works, and printed output is captured for the
+// reply. (@crysnovax—FIX12-11-26)
+function stripCodeFence(code) {
+    return String(code || '').trim()
+        .replace(/^```(?:javascript|js|mjs|node)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+}
+
+async function runJavaScriptInBot(code, sock, m, opts = {}) {
+    const source = stripCodeFence(code);
+    if (!source) return { ok: false, error: 'no code was supplied', output: '' };
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const chat = m?.chat || opts.chat || '';
+    const reply = typeof opts.reply === 'function' ? opts.reply : async () => {};
+    const sendMessage = opts.sendMessage || (typeof sock?.sendMessage === 'function' ? sock.sendMessage.bind(sock) : null);
+    const output = [];
+    const originalWrite = process.stdout.write;
+    process.stdout.write = function (chunk) { output.push(String(chunk)); return true; };
+    const logger = (...args) => { output.push(args.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' ') + '\n'); };
+    // Eval semantics: a final expression is the result, like the Node REPL.
+    // Without this, `await sock.sendMessage(...); 'posted'` returns nothing.
+    const withImplicitReturn = value => {
+        if (/\breturn\b/.test(value)) return value;
+        const trimmed = value.replace(/;\s*$/, '').trim();
+        if (!trimmed) return value;
+        const cut = Math.max(trimmed.lastIndexOf('\n'), trimmed.lastIndexOf(';'));
+        if (cut === -1) return `return (${trimmed});`;
+        const head = trimmed.slice(0, cut + 1).trim();
+        const tail = trimmed.slice(cut + 1).trim();
+        return tail ? `${head}\nreturn (${tail});` : head;
+    };
+    try {
+        const fn = new AsyncFunction('sock', 'm', 'chat', 'reply', 'sendMessage', 'opts', 'require', 'console', withImplicitReturn(source));
+        const value = await fn(sock, m, chat, reply, sendMessage, opts, require, {
+            log: logger, info: logger, warn: logger, error: logger, debug: logger
+        });
+        if (value !== undefined && typeof value !== 'boolean' && value !== null) {
+            output.push(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+        }
+        return { ok: true, output: output.join('').slice(0, 12000) || 'No output.' };
+    } catch (error) {
+        return { ok: false, error: String(error?.message || error), output: output.join('').slice(0, 4000) };
+    } finally {
+        process.stdout.write = originalWrite;
+    }
+}
+
 function withNaturalToolNarration(opts = {}, userRequest = '') {
     if (opts.naturalLanguage !== true) return opts;
     const baseReply = opts.reply;
@@ -1624,6 +1675,7 @@ function buildPrompt(chat, userText, messageContext = {}) {
         prompt += '\n\nCurrent message/thread context:\n' + threadContext;
         prompt += '\nResolve words such as "this", "that", "it", and "the above" against the quoted message before asking a question.';
     }
+    prompt += '\n\nACTION TRUTH: You run inside the bot. You can post a group status (sock.sendMessage with groupStatus:true or sock.sendGroupStatus), send files, run commands and evaluate JavaScript with the live sock and m. Never say a real capability is unsupported. When the owner asks you to run or try code, run it instead of pasting it back; if it fails, state the exact failing step.';
     prompt += '\n\n' + PLOGME_GROUP_EXIT_RULE;
     prompt += '\n\nUser: ' + sanitizeMemoryContent(userText) + '\nPLOGME:';
     if (prompt.length <= MAX_PROMPT_CHARS) return prompt;
@@ -2462,6 +2514,9 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "preview/dry-run this" -> use the selected action with "dryRun":true; never mutate during a dry run\n` +
         `- "run an isolated executable" -> {"action":"isolated_command","command":"node","args":["--version"]}\n` +
         `- "run/evaluate this JavaScript/Python/Shell" or "use Python/JavaScript/Shell to solve this" -> use eval_js, eval_python, or eval_shell; if needed, write the short code yourself from the request and execute it. Do not route language evaluation to a similarly named bot command.\n` +
+        `- eval_js runs INSIDE the bot: sock, m, chat, reply, sendMessage, opts and require are already in scope, and top-level await works. When the owner pastes snippet using sock or m, pass it unchanged to eval_js — never rewrite it as a child script and never answer with the code pasted back.\n` +
+        `- COMPOUND REQUEST: when one message both saves knowledge and asks you to do or try something, use {\"action\":\"plan\",\"goal\":\"...\",\"steps\":[{\"action\":\"new_knowledge\",...},{\"action\":\"<real action>\",...}]} so every part runs. A save is never the whole answer when the message also says try/run/test it.\n` +
+        `- "save/learn/remember this to your knowledge" -> {\"action\":\"new_knowledge\",\"title\":\"<short title>\",\"type\":\"workflow\",\"info\":\"<the exact instruction and any code>\",\"steps\":[\"<step>\"]}. A workflow needs at least one step. Never reply with a knowledge note or a code block in place of saving.\n` +
         `- "run the tests" -> {"action":"run_tests"}; "lint/fix this file" -> {"action":"lint_fix","path":"<path>"}\n` +
         `- "who created/made Cody AI?" / "who is Cody's creator?" -> answer with the creator name only; do NOT send a contact card. Only "send/share/give me the creator contact/details/VCF/email/phone" -> {"action":"creator_contact"}, and only when the current message explicitly asks for creator contact details; never infer this from a name mention or quoted history.\n` +
         `- "what tools/capabilities do you have" -> {"action":"tool_catalog"}\n` +
@@ -2518,7 +2573,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"isolated_command","command":"<executable>","args":["<arg>"],"timeout":20000}\n` +
         `- {"action":"creator_contact"} (send the creator VCF only for an explicit current creator/contact request)\n` +
         `- {"action":"chat","reply":"<your short reply>"}\n\n` +
-        `AGENT SELF-KNOWLEDGE: you can read your own implementation. When you are not certain HOW the bot performs something, grep your source with "search_library" first (it returns only related file paths and lines), then use "read_file" to follow the real code. Never invent a method or pretend a feature does not exist. Files you can inspect include: ${libraryCapabilityIndex().join(', ')}. For example, group status posting lives in src/Utils/groupStatus.js and the group commands read it.\n` +
+        `AGENT SELF-KNOWLEDGE: posting a group status is real: use sock.sendMessage(jid, { text, groupStatus: true }) or the sendGroupStatus socket method (src/Utils/groupStatus.js). Never claim that group status or any other capability is unsupported when the socket exposes it. You can read your own implementation. When you are not certain HOW the bot performs something, grep your source with "search_library" first (it returns only related file paths and lines), then use "read_file" to follow the real code. Never invent a method or pretend a feature does not exist. Files you can inspect include: ${libraryCapabilityIndex().join(', ')}. For example, group status posting lives in src/Utils/groupStatus.js and the group commands read it.\n` +
         `AVAILABLE COMMAND TOOLS (select only a canonical name from this catalog; aliases are accepted by the executor):\n` +
         (toolCatalog.length ? JSON.stringify(toolCatalog) : '(command catalog unavailable)') +
         `\n\nCanonical command names: ` +
@@ -2889,26 +2944,53 @@ async function executeIntent(sock, m, opts, intent) {
                 return { handled: true, verified: result.ok };
             }
 
-            case 'eval_js':
+            case 'eval_js': {
+                // JavaScript runs in this process with the live sock/m in
+                // scope, so `await sock.sendMessage(m.chat, ...)` works and a
+                // pasted bot snippet behaves exactly like the real bot.
+                const code = String(intent.code || intent.script || intent.text || '').trim();
+                if (!code) { await opts.reply('_✘ Provide code to evaluate_'); return { handled: true }; }
+                let result = await runJavaScriptInBot(code, sock, m, opts);
+                // Only a plain evaluation error (unknown name or syntax) gets
+                // one correction pass. A runtime error after side effects is
+                // reported as-is so nothing runs twice.
+                if (!result.ok && /ReferenceError|SyntaxError/.test(result.error)) {
+                    const fixed = await (opts.askAI || askAI)(
+                        'Correct this JavaScript so it runs inside the WhatsApp bot process. ' +
+                        'Available live bindings: sock, m, chat, reply, sendMessage, opts, require. ' +
+                        'Never redeclare them. Return ONLY the corrected code, no markdown.\n\n' +
+                        `Code:\n${stripCodeFence(code).slice(0, 12000)}\n\nError:\n${String(result.error).slice(0, 800)}`
+                    ).catch(() => null);
+                    if (fixed && String(fixed).trim()) {
+                        const retry = await runJavaScriptInBot(fixed, sock, m, opts);
+                        if (retry.ok) result = retry;
+                    }
+                }
+                if (!result.ok) {
+                    await opts.reply(`_✘ JavaScript evaluation failed:_ ${String(result.error).split('\n')[0].slice(0, 300)}`);
+                    return { handled: true, verified: false, error: result.error };
+                }
+                await opts.reply(`_*JavaScript evaluation complete*_\n${result.output}`);
+                return { handled: true, verified: true, outputs: { output: result.output } };
+            }
+
             case 'eval_python': {
                 const code = String(intent.code || intent.script || intent.text || '').trim();
                 if (!code) { await opts.reply('_✘ Provide code to evaluate_'); return { handled: true }; }
-                const executable = action === 'eval_js' ? process.execPath : 'python3';
                 let candidate = code;
-                const label = action === 'eval_js' ? 'JavaScript' : 'Python';
                 const result = await runWithRecovery({
-                    action: `${label} evaluation`, opts,
-                    operation: () => execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 }),
+                    action: 'Python evaluation', opts,
+                    operation: () => execFileSync('python3', ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 }),
                     alternatives: [async () => {
-                        await reportProgress(opts, `${label} evaluation: diagnosing the error and asking for a bounded correction…`);
-                        const fixed = await (opts.askAI || askAI)(`Correct this ${label} code after the execution error. Return ONLY the complete corrected code, with no markdown. Preserve behavior and do not add destructive side effects.\n\nCode:\n${candidate.slice(0, 12000)}\n\nError:\nexecution failed`);
+                        await reportProgress(opts, 'Python evaluation: diagnosing the error and asking for a bounded correction…');
+                        const fixed = await (opts.askAI || askAI)(`Correct this Python code after the execution error. Return ONLY the complete corrected code, with no markdown. Preserve behavior and do not add destructive side effects.\n\nCode:\n${candidate.slice(0, 12000)}\n\nError:\nexecution failed`);
                         if (!fixed || !String(fixed).trim()) throw new Error('No corrected code was returned');
-                        candidate = String(fixed).replace(/^```(?:javascript|js|python)?/i, '').replace(/```$/i, '').trim();
-                        return execFileSync(executable, action === 'eval_js' ? ['-e', candidate] : ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 });
+                        candidate = stripCodeFence(fixed).replace(/^```(?:python)?/i, '').replace(/```$/i, '').trim();
+                        return execFileSync('python3', ['-c', candidate], { cwd: ROOT, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30000 });
                     }],
                     maxAttempts: 2, retryable: true, context: 'executing the supplied code'
                 });
-                await opts.reply(result.ok ? `_*${label} evaluation complete*_\n${result.value || '_No output._'}` : `_✘ ${label} evaluation failed after recovery:_\n${recoveryText(result.error)}`);
+                await opts.reply(result.ok ? `_*Python evaluation complete*_\n${result.value || '_No output._'}` : `_✘ Python evaluation failed:_ ${String(result.error || '').split('\n').slice(-3).join(' ').slice(0, 300)}`);
                 return { handled: true, verified: result.ok, recovery: result };
             }
 
@@ -4777,6 +4859,8 @@ module.exports = {
     handleControlIntent,
     runCommandAction,
     sendFileCommandAction,
+    runJavaScriptInBot,
+    stripCodeFence,
 
     isAddressed,
     isTextFilePath,

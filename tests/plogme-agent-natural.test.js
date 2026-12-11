@@ -106,6 +106,37 @@ test('contribute mode answers a plainly directed task without a name', async () 
     assert.match(replied, /on it/i);
 });
 
+test('eval_js runs inside the bot with the live sock and m in scope', async () => {
+    const sent = [];
+    const sock = {
+        sendMessage: async (chatJid, payload) => {
+            sent.push({ chatJid, payload });
+            return { key: { id: 'eval-send' } };
+        }
+    };
+    const m = { chat: '120363000000000001@g.us', key: { id: 'eval-key' } };
+    const result = await plogme.runJavaScriptInBot(
+        "await sock.sendMessage(m.chat, { text: 'Test', groupStatus: true }); 'posted'",
+        sock,
+        m,
+        {}
+    );
+    assert.equal(result.ok, true, result.error);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].chatJid, m.chat);
+    assert.equal(sent[0].payload.text, 'Test');
+    assert.equal(sent[0].payload.groupStatus, true);
+    assert.match(result.output, /posted/);
+});
+
+test('the classifier knows that eval_js has the live socket and group status is real', () => {
+    const prompt = plogme.buildClassifierPrompt('run this code with eval');
+    assert.match(prompt, /eval_js runs INSIDE the bot/);
+    assert.match(prompt, /groupStatus: true/);
+    assert.match(prompt, /COMPOUND REQUEST/);
+    assert.match(prompt, /never answer with the code pasted back/i);
+});
+
 test('contribute mode stays silent when the judge says the message is not directed', async () => {
     plogme.setMode(chat, 'contribute');
     plogme.setEnabled(chat, true);
