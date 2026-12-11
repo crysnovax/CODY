@@ -114,6 +114,20 @@ function buildMediaPayload(type, buffer, media, caption) {
   }
 }
 
+async function sendUnlockedMedia(sock, targetJid, type, buffer, payload, options) {
+  const mediaField = type === 'imageMessage' ? 'image' : type === 'videoMessage' ? 'video' : null;
+  if (mediaField && typeof sock?.sendInteractiveContactCard === 'function') {
+    await sock.sendInteractiveContactCard(targetJid, {
+      title: 'CODY AI V2.0',
+      body: 'View-once unlocked.',
+      [mediaField]: buffer,
+      footer: type === 'videoMessage' ? 'vv • video' : 'vv • img',
+    }, options);
+    return;
+  }
+  await sock.sendMessage(targetJid, payload, options);
+}
+
 // Only the message the member actually sent may drive AutoVV. A reply carries
 // the quoted message inside contextInfo.quotedMessage, so without this the hook
 // fired on every reply to a view-once message and forwarded unrelated media.
@@ -498,26 +512,8 @@ module.exports = {
       if (!found) {
         const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
         if (!text) return reply('╭─❍ *Cody AI*\n│ ✘ No supported text or media found.\n╰──────────────────');
-        if (cmd === vvpCmd) {
-        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
-        const mediaType = found?.type || '';
-        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
-        await sock.sendInteractiveContactCard(m.chat, {
-            title: '```𖠃 Cody AI ⚉```',
-            body: '',
-            video: {
-                url: videoUrl
-            },
-            footer: footer,
-            buttonParams: {
-                signup_id: 'test-signup-001',
-                subscription_timestamp: '1793181029',
-                promo_code: 'TEST_ONLY'
-            }
-        }, { quoted: m });
-        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
-        return;
-      } else await sock.sendMessage(m.chat, { text }, { quoted: m });
+        if (cmd === vvpCmd) await sock.sendMessage(sender, { text });
+        else await sock.sendMessage(m.chat, { text }, { quoted: m });
         await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
         return;
       }
@@ -552,28 +548,15 @@ module.exports = {
       );
       if (!payload) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Unsupported type.\n╰──────────────────');
 
-      if (cmd === vvpCmd) {
-        const videoUrl = found?.video?.url || 'https://qu.ax/ftieg';
-        const mediaType = found?.type || '';
-        const footer = mediaType === 'videoMessage' ? 'vv • video' : 'vv • img';
-        await sock.sendInteractiveContactCard(m.chat, {
-            title: '```𖠃 Cody AI ⚉```',
-            body: '',
-            video: {
-                url: videoUrl
-            },
-            footer: footer,
-            buttonParams: {
-                signup_id: 'test-signup-001',
-                subscription_timestamp: '1793181029',
-                promo_code: 'TEST_ONLY'
-            }
-        }, { quoted: m });
+      const isPrivatePreview = cmd === vvpCmd;
+      const targetJid = isPrivatePreview ? sender : m.chat;
+      const sendOptions = isPrivatePreview ? {} : { quoted: m };
+      await sendUnlockedMedia(sock, targetJid, type, buffer, payload, sendOptions);
+
+      if (isPrivatePreview) {
         await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
         return;
       }
-
-      await sock.sendMessage(m.chat, payload, { quoted: m });
 
       // ───── ATTACH REACTION LISTENER ONCE ─────
       if (!listenerAttached) {
