@@ -1,12 +1,11 @@
 'use strict';
 
+const { installCodyRichEditRelay } = require('./codyRichEditRelay');
+
 /**
- * Send a CODY grid through the current plogme/crysnovax-baileys rich relay.
- *
- * sendRichButtonGrid is retained only as a compatibility fallback for older
- * runtimes. Current plogme exposes sendA2UICommandMenu, which relays the
- * interactive envelope and then performs the type-14 rich edit required by
- * newer WhatsApp clients.
+ * Normalize CODY's rich grid payloads for the socket's rich menu APIs.
+ * CODY's installed replay wrapper, not Plogme or Baileys, performs the
+ * follow-up type-14 edit.
  */
 function normalizeRows(grid) {
     return (grid?.cards || []).flatMap(card => {
@@ -30,12 +29,13 @@ function normalizeButtons(grid) {
 const RICH_TABLE_RELAY_INSTALLED = Symbol.for('cody.richTableRelayInstalled');
 
 /**
- * Route legacy CODY `sendMessage(jid, { table: [...] })` calls through
- * plogme's rich-response relay, which sends the original envelope and the
- * type-14 edit required by clients that initially show a download prompt.
- * Other message shapes keep the socket's original sendMessage behavior.
+ * Route legacy CODY `sendMessage(jid, { table: [...] })` calls through the
+ * rich message sender. The CODY-owned wrapper sends the original envelope,
+ * then replays rich responses as type-14 edits. Other message shapes keep the
+ * socket's original sendMessage behavior.
  */
 function installRichTableRelay(sock) {
+    installCodyRichEditRelay(sock);
     if (!sock || typeof sock.sendMessage !== 'function' || sock[RICH_TABLE_RELAY_INSTALLED]) {
         return false;
     }
