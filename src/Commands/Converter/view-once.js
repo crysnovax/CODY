@@ -417,8 +417,8 @@ module.exports = {
           autoVVChats._mode = requested;
           saveAutoVV();
           return reply(requested === 'dm'
-            ? '`—͟͟͞͞👁️ AutoVV → sent to your DM`'
-            : '`—͟͟͞͞👁️ AutoVV → sent back to the same chat`');
+            ? '`ⓘ AutoVV → sent to your DM`'
+            : '`ⓘ AutoVV → sent back to the same chat`');
         }
 
         // `/autovv on all` / `/autovv off all` (and the reversed form)
@@ -428,8 +428,8 @@ module.exports = {
           autoVVChats._all = allAction === 'on';
           saveAutoVV();
           return reply(allAction === 'on'
-            ? '`—͟͟͞͞👁️ AutoVV enabled for all PMs and groups`'
-            : '`—͟͟͞͞👁️ AutoVV disabled for all PMs and groups`');
+            ? '`ⓘ AutoVV enabled for all PMs and groups`'
+            : '`ⓘ AutoVV disabled for all PMs and groups`');
         }
         if (sub === 'all' && target === 'status') {
           return reply(`AutoVV all PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
@@ -447,14 +447,14 @@ module.exports = {
       if (cmd === vvCmd && args[0] === 'cmd' && args[1]) {
         reactionTriggers[sender] = args[1];
         saveTriggers();
-        return reply(`╭─❍ *CRYSNOVA AI V20*\n│ ✓ Reaction trigger set: ${args[1]}\n╰──────────────────`);
+        return reply(`╭─❍ *Cody AI V20*\n│ ✓ Reaction trigger set: ${args[1]}\n╰──────────────────`);
       }
 
       // ───── MUST REPLY ─────
       let recoveredQuoted = await recoverQuotedMessage(m);
       let quoted = quotedContent(recoveredQuoted) || m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
       if (!quoted) {
-        return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Reply to a view-once message.\n╰──────────────────');
+        return reply('╭─❍ *Cody AI V2.0*\n│ ✘ Reply to a view-once message.\n╰──────────────────');
       }
 
       let quotedEnvelope = recoveredQuoted?.fakeObj?.message
@@ -497,10 +497,10 @@ module.exports = {
 
       if (!found) {
         const text = findViewOnceText(envelopeContent(envelope)) || findViewOnceText(quoted);
-        if (!text) return reply('╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ No supported text or media found.\n╰──────────────────');
+        if (!text) return reply('╭─❍ *Cody AI*\n│ ✘ No supported text or media found.\n╰──────────────────');
         if (cmd === vvpCmd) await sock.sendMessage(sender, { text });
         else await sock.sendMessage(m.chat, { text }, { quoted: m });
-        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
+        await sock.sendMessage(m.chat, { react: { text: '🪼', key: m.key } }).catch(() => {});
         return;
       }
       const type = found.type;
@@ -536,7 +536,7 @@ module.exports = {
 
       if (cmd === vvpCmd) {
         await sock.sendMessage(sender, payload);
-        await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
+        await sock.sendMessage(m.chat, { react: { text: '🪼', key: m.key } }).catch(() => {});
         return;
       }
 
@@ -702,7 +702,7 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
       }
       const senderNumber = String(senderJid || '').split('@')[0];
       header += `▸ @${senderNumber}`;
-      caption = `${DIV}\n  👁️  VIEW-ONCE UNLOCKED\n${DIV}\n${header}\n\n${DIV}`;
+      caption = `${DIV}\n  ⓘ  VIEW-ONCE UNLOCKED\n${DIV}\n${header}\n\n${DIV}`;
     }
 
     if (media) {
@@ -716,7 +716,7 @@ module.exports.handleAutoVV = async function handleAutoVV(sock, m, mek, store) {
     }
     // AutoVV forwards a copy only. It must never revoke/delete the original
     // view-once message; AntiVV owns deletion of view-once posts.
-    await sock.sendMessage(chat, { react: { text: '👁️', key: m?.key || mek?.key } }).catch(() => {});
+    await sock.sendMessage(chat, { react: { text: '', key: m?.key || mek?.key } }).catch(() => {});
     return true;
   } catch (error) {
     console.error('[AUTOVV ERROR]', error.message);
