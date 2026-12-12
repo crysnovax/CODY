@@ -35,13 +35,13 @@ function saveAutoVV() {
 }
 function isAutoVVEnabled(chat) {
   // Per-chat entries win. A missing entry follows the global `_all` flag,
-  // which defaults to ON so existing behaviour is unchanged. `/autovv on`
+  // which defaults to OFF. `/autovv on`
   // therefore affects only this chat, while `/autovv on all` flips `_all`.
   if (autoVVChats[chat] === true) return true;
   if (autoVVChats[chat] === false) return false;
   if (autoVVChats._all === true) return true;
   if (autoVVChats._all === false) return false;
-  return true;
+  return false;
 }
 function getAutoVVMode() {
   // Global delivery mode for AutoVV: 'dm' (owner DM, default) or 'chat' (same chat).
@@ -446,11 +446,11 @@ module.exports = {
             : '`ⓘ AutoVV disabled for all PMs and groups`');
         }
         if (sub === 'all' && target === 'status') {
-          return reply(`AutoVV all PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+          return reply(`AutoVV all PMs/groups: ${autoVVChats._all === true ? 'ON' : 'OFF'}\nMode: ${getAutoVVMode().toUpperCase()}`);
         }
 
         if (!['on', 'off', 'status', 'all'].includes(sub)) return reply(`Usage: ${autovvCmd} on | off | status | on all | off all | mode dm | chat`);
-        if (sub === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.\nAll PMs/groups: ${autoVVChats._all === false ? 'OFF' : 'ON'}\nMode: ${getAutoVVMode().toUpperCase()}`);
+        if (sub === 'status') return reply(`AutoVV is ${isAutoVVEnabled(m.chat) ? 'ON' : 'OFF'} in this chat.\nAll PMs/groups: ${autoVVChats._all === true ? 'ON' : 'OFF'}\nMode: ${getAutoVVMode().toUpperCase()}`);
         // `/autovv on` / `/autovv off` touch only this chat.
         autoVVChats[m.chat] = sub === 'on';
         saveAutoVV();
@@ -755,7 +755,7 @@ module.exports.setAutoVVAll = function setAutoVVAll(enabled) {
   saveAutoVV();
 };
 module.exports.getAutoVVAll = function getAutoVVAll() {
-  return autoVVChats._all !== false;
+  return autoVVChats._all === true;
 };
 module.exports.setAutoVVMode = function setAutoVVMode(mode) {
   if (mode === 'chat' || mode === 'dm') { autoVVChats._mode = mode; saveAutoVV(); }

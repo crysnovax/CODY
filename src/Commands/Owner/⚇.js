@@ -8,7 +8,7 @@ module.exports = {
     ownerOnly: true,
 
     execute: async (sock, m, { args, reply }) => {
-        const current = getVar('PRIVATE_REACT', true);
+        const current = getVar('PRIVATE_REACT', false);
         const newVal = args[0]?.toLowerCase() === 'on' ? true 
                      : args[0]?.toLowerCase() === 'off' ? false 
                      : !current;

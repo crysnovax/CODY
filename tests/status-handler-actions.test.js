@@ -162,8 +162,8 @@ test('personal status keys are handled even when the callback kind is not status
     assert.deepEqual(calls.statusLikes, [[message, '💚']]);
 });
 
-test('status view, like, and green-heart comment default ON for a clean configuration', async () => {
-    writeJson('autosavestatus.json', { enabled: false, mode: 'dm', target: null });
+test('status view and like default ON while ASS and ACS default OFF', async () => {
+    fs.rmSync(path.join(tempRoot, 'database', 'autosavestatus.json'), { force: true });
     fs.rmSync(path.join(tempRoot, 'database', 'autocommentstatus.json'), { force: true });
     statusFlags = {};
     const { calls } = makeSocket();
@@ -178,11 +178,8 @@ test('status view, like, and green-heart comment default ON for a clean configur
 
     assert.deepEqual(calls.views, [message]);
     assert.deepEqual(calls.statusLikes, [[message, '💚']]);
-    assert.deepEqual(calls.messages, [[
-        '15550001112@lid',
-        { text: '💚' },
-        { quoted: message }
-    ]]);
+    assert.deepEqual(calls.messages, []);
+    assert.deepEqual(calls.downloads, []);
 });
 
 test('personal status with fromMe true and an external author uses likeStatus', async () => {
@@ -311,14 +308,11 @@ test('ASS auto-save uses downloadStatus and forwards media to its configured arc
     assert.equal(saved[1].image.toString(), 'status-media-bytes');
 });
 
-test('ASS defaults ON, saves media and text statuses from different authors to the connected account', async () => {
+test('ASS defaults OFF and does not save media or text statuses', async () => {
     fs.rmSync(path.join(tempRoot, 'database', 'autosavestatus.json'), { force: true });
-    writeJson('autocommentstatus.json', { enabled: false });
+    fs.rmSync(path.join(tempRoot, 'database', 'autocommentstatus.json'), { force: true });
     statusFlags = { AUTO_STATUS_VIEW: false, AUTO_STATUS_LIKE: false };
-    const previousOwnerNumber = process.env.OWNER_NUMBER;
-    delete process.env.OWNER_NUMBER;
-    const { sock, calls } = makeSocket();
-    sock.user = { id: '15550009999:17@s.whatsapp.net' };
+    const { calls } = makeSocket();
     const imageStatus = statusMessage('autosave-author-one', {
         imageMessage: { caption: 'Photo from author one' }
     });
@@ -326,26 +320,15 @@ test('ASS defaults ON, saves media and text statuses from different authors to t
         extendedTextMessage: { text: 'Text story from author two' }
     });
 
-    try {
-        await calls.subscription.listener({
-            message: imageStatus, authorJid: '15550001111@s.whatsapp.net', kind: 'status', type: 'notify'
-        });
-        await calls.subscription.listener({
-            message: textStatus, authorJid: '15550002222@lid', kind: 'status', type: 'notify'
-        });
-    } finally {
-        if (previousOwnerNumber === undefined) delete process.env.OWNER_NUMBER;
-        else process.env.OWNER_NUMBER = previousOwnerNumber;
-    }
+    await calls.subscription.listener({
+        message: imageStatus, authorJid: '15550001111@s.whatsapp.net', kind: 'status', type: 'notify'
+    });
+    await calls.subscription.listener({
+        message: textStatus, authorJid: '15550002222@lid', kind: 'status', type: 'notify'
+    });
 
-    assert.deepEqual(calls.downloads, [[imageStatus, 'buffer']]);
-    assert.equal(calls.messages.length, 2);
-    const [mediaSave, textSave] = calls.messages;
-    assert.equal(mediaSave[0], '15550009999@s.whatsapp.net');
-    assert.equal(mediaSave[1].caption, 'Photo from author one');
-    assert.equal(mediaSave[1].image.toString(), 'status-media-bytes');
-    assert.equal(textSave[0], '15550009999@s.whatsapp.net');
-    assert.deepEqual(textSave[1], { text: 'Text story from author two' });
+    assert.deepEqual(calls.downloads, []);
+    assert.deepEqual(calls.messages, []);
 });
 
 test('ACS sends configured text comments as standard quoted status replies', async () => {

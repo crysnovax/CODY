@@ -183,7 +183,7 @@ const handleMessage = async (sock, m, store) => {
 
         // CMD_REACT — command reactions (was AUTO_REACT). @crysnovax—FIX06-08-26
         const cmdReact     = getVar('CMD_REACT', getVar('AUTO_REACT', true));
-        const privateReact = getVar('PRIVATE_REACT', true);
+        const privateReact = getVar('PRIVATE_REACT', false);
         const cooldown     = getVar('COOLDOWN', 3);
 
         const config = () => require('../../settings/config');

@@ -139,7 +139,7 @@ test('vv requests a missing view-once envelope from the linked phone before repo
     }
 });
 
-test('AutoVV status defaults to ON for a chat without an explicit override', async () => {
+test('AutoVV defaults to OFF for a chat and globally without explicit overrides', async () => {
     const replies = [];
     await vv.execute({ sendMessage: async () => {} }, {
         body: '.autovv status',
@@ -151,7 +151,10 @@ test('AutoVV status defaults to ON for a chat without an explicit override', asy
         reply: async text => { replies.push(text); },
     });
 
-    assert.match(replies[0], /AutoVV is ON/);
+    assert.match(replies[0], /AutoVV is OFF/);
+    assert.match(replies[0], /All PMs\/groups: OFF/);
+    assert.equal(vv.isAutoVVEnabled('auto-vv-default-status@g.us'), false);
+    assert.equal(vv.getAutoVVAll(), false);
 });
 
 test('AutoVV recovers a richer original envelope from Store and sends it to the sender DM', async () => {
@@ -194,7 +197,9 @@ test('AutoVV recovers a richer original envelope from Store and sends it to the 
         msg: sparse.message.imageMessage,
     };
 
+    vv.setAutoVV(chat, true);
     const handled = await vv.handleAutoVV(sock, m, sparse, store);
+    vv.setAutoVV(chat, false);
 
     assert.equal(handled, true);
     assert.deepEqual(loads, [[chat, id]]);

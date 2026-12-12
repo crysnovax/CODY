@@ -93,6 +93,7 @@ test('ass mode accepts dm/chat/number and replies with the selected mode', async
         const commandPath = require.resolve('../src/Commands/Owner/ass.js');
         delete require.cache[commandPath];
         autosave = require(commandPath);
+        assert.equal(autosave.getConfig().enabled, false, 'ASS must be opt-in on a clean installation');
         t.after(() => {
             delete require.cache[commandPath];
             process.chdir(previousCwd);
@@ -109,4 +110,32 @@ test('ass mode accepts dm/chat/number and replies with the selected mode', async
     assert.equal(autosave.getConfig().mode, 'number');
     assert.match(replies[0], /Mode set to: \*NUMBER\*/);
     assert.equal(autosave.ownerOnly, true);
+});
+
+test('acs defaults OFF and its help explains how to opt in', async t => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cody-acs-test-'));
+    const previousCwd = process.cwd();
+    process.chdir(tempDir);
+    let autocomment;
+    try {
+        const commandPath = require.resolve('../src/Commands/Owner/acs.js');
+        delete require.cache[commandPath];
+        autocomment = require(commandPath);
+        t.after(() => {
+            delete require.cache[commandPath];
+            process.chdir(previousCwd);
+            fs.rmSync(tempDir, { recursive: true, force: true });
+        });
+    } catch (error) {
+        process.chdir(previousCwd);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        throw error;
+    }
+
+    const replies = [];
+    await autocomment.execute({}, {}, { args: ['status'], reply: async text => replies.push(text) });
+    assert.match(replies[0], /Enabled: \*OFF\*/);
+
+    await autocomment.execute({}, {}, { args: [], reply: async text => replies.push(text) });
+    assert.match(replies[1], /By default, ACS is OFF/);
 });

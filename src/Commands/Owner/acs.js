@@ -3,7 +3,7 @@ const path = require('path');
 
 const CONFIG_PATH = path.join(process.cwd(), 'database', 'autocommentstatus.json');
 const STICKER_PATH = path.join(process.cwd(), 'database', 'autocommentstatus-sticker.webp');
-const DEFAULT_CONFIG = { enabled: true, mode: 'text', text: '💚' };
+const DEFAULT_CONFIG = { enabled: false, mode: 'text', text: '💚' };
 
 function loadConfig() {
     try {
@@ -126,7 +126,7 @@ module.exports = {
 
         return reply(
             '*AUTO COMMENT STATUS (ACS)*\n\n' +
-            'By default, ACS is ON and comments 💚 on new personal statuses.\n' +
+            'By default, ACS is OFF. Use `.acs on` to comment on new personal statuses.\n' +
             '`.acs text <text>` — set a text comment\n' +
             'Reply to a sticker with `.acs sticker` — save it as the comment\n' +
             '`.acs on` / `.acs off` — enable or disable\n' +

@@ -1,3 +1,4 @@
 {
-  "AUTO_READ_GROUP": true
+  "AUTO_READ": false,
+  "AUTO_READ_GROUP": false
 }
