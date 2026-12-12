@@ -5,6 +5,7 @@ const { normalizeJid, resolvePhoneJid } = require('../../Plugin/identityUtils');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
 const { getMessageText, hasLink } = require('./antilink');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
+const { sendModerationNotice } = require('../../Plugin/moderationControl');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 
 const DB_PATH = path.join(process.cwd(), 'database', 'antinewcomer.json');
@@ -122,7 +123,7 @@ const plugin = {
             const botIds = [sock.user?.id, sock.user?.lid].filter(Boolean).map(normalizeJid);
             const botRecord = metadata?.participants?.find(participant => participantIds(participant).some(jid => botIds.includes(jid)));
             if (!botRecord || !['admin', 'superadmin'].includes(botRecord.admin)) {
-                await sock.sendMessage(m.chat, { text: 'Anti Newcomer Links cannot delete links because the bot is not a group admin.' }, { quoted: mek }).catch(() => {});
+                await sendModerationNotice(sock, m.chat, 'antinewcomer', { text: 'Anti Newcomer Links cannot delete links because the bot is not a group admin.' }, { quoted: mek }).catch(() => {});
                 return false;
             }
             try {
@@ -132,7 +133,7 @@ const plugin = {
                 return false;
             }
             const sender = resolved || candidates.map(normalizeJid).find(jid => jid.endsWith('@s.whatsapp.net')) || m.sender;
-            await sock.sendMessage(m.chat, {
+            await sendModerationNotice(sock, m.chat, 'antinewcomer', {
                 text: `@${String(sender).split('@')[0]} links are restricted for the first ${Math.round(config.windowMs / 60_000) || 1} minute(s) after joining.`,
                 mentions: [sender],
             }, { quoted: mek }).catch(() => {});

@@ -4,7 +4,7 @@ const path = require('path');
 
 const DB_PATH = path.join(process.cwd(), 'database', 'antispam.json');
 const WARN_DB_PATH = path.join(process.cwd(), 'database', 'antispam_warns.json');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, participantJids } = require('../../Plugin/identityUtils');
@@ -207,6 +207,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
         const timeWindow = db[group].timeWindow || 5000;
         const action = db[group].action || 'delete';
         const muteDuration = db[group].muteDuration || 60000;
+        const silentAtTrigger = isModerationSilent(group, 'antispam');
 
         // Get or create group cache
         if (!messageCache.has(group)) {
@@ -256,7 +257,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
             await sock.sendMessage(group, { delete: m.key }).catch(() => {});
 
             if (action === 'delete') {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antispam', {
                     text: `_ⓘ @${sender.split('@')[0]} *Spam detected!*_\n\n_${userData.count} messages in ${timeWindow / 1000}s_\n_Message deleted._`,
                     mentions: [sender]
                 }, { quoted: m }).catch(() => {});
@@ -286,7 +287,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                     delete warns[warnKey];
                     saveWarns(warns);
                     
-                    await sock.sendMessage(group, {
+                    await sendModerationNotice(sock, group, 'antispam', {
                         text: `_ಠ_ಠ @${sender.split('@')[0]} *KICKED*_\n_3/3 warnings - Spamming._\n\n_${userData.count} messages in ${timeWindow / 1000}s_`,
                         mentions: [sender]
                     }, { quoted: m }).catch(() => {});
@@ -294,7 +295,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                     await sock.groupParticipantsUpdate(group, [sender], 'remove').catch(() => {});
                     console.log(`[ANTI SPAM] Kicked: ${sender.split('@')[0]} | 3 warns`);
                 } else {
-                    await sock.sendMessage(group, {
+                    await sendModerationNotice(sock, group, 'antispam', {
                         text: `_⚠︎ @${sender.split('@')[0]} *Warning ${warnCount}/3*_\n_STOP SPAMMING! ${3 - warnCount} more = kick!_\n\n_${userData.count} messages in ${timeWindow / 1000}s_`,
                         mentions: [sender]
                     }, { quoted: m }).catch(() => {});
@@ -305,7 +306,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                 const expiry = now + muteDuration;
                 MUTE_CACHE.set(muteKey, expiry);
                 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antispam', {
                     text: `_🔇 @${sender.split('@')[0]} has been muted for spamming!_\n\n_${userData.count} messages in ${timeWindow / 1000}s_\n_Muted for ${muteDuration / 1000}s_`,
                     mentions: [sender]
                 }, { quoted: m }).catch(() => {});
@@ -313,13 +314,15 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                 // Schedule unmute
                 setTimeout(() => {
                     MUTE_CACHE.delete(muteKey);
-                    sock.sendMessage(group, { text: `_🔊 @${sender.split('@')[0]} has been unmuted._`, mentions: [sender] }).catch(() => {});
+                    if (!silentAtTrigger) {
+                        sendModerationNotice(sock, group, 'antispam', { text: `_🔊 @${sender.split('@')[0]} has been unmuted._`, mentions: [sender] }).catch(() => {});
+                    }
                 }, muteDuration);
                 
                 console.log(`[ANTI SPAM] Muted: ${sender.split('@')[0]} for ${muteDuration / 1000}s`);
             }
             else if (action === 'kick') {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antispam', {
                     text: `_ಠ_ಠ @${sender.split('@')[0]} *KICKED for spamming!*_\n\n_${userData.count} messages in ${timeWindow / 1000}s_`,
                     mentions: [sender]
                 }, { quoted: m }).catch(() => {});
@@ -334,12 +337,12 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                 const durText = db[group].tkickDuration || '5m';
                 const durMs = parseTime(durText) || 5 * 60 * 1000;
 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antispam', {
                     text: `_⏱️ @${sender.split('@')[0]} *TEMP KICKED for spamming!*_\n\n_${userData.count} messages in ${timeWindow / 1000}s_\n_Auto re-added after ${durText}._`,
                     mentions: [sender]
                 }, { quoted: m }).catch(() => {});
 
-                await tkick(sock, group, sender, durMs, 'spamming (antispam)');
+                await tkick(sock, group, sender, durMs, 'spamming (antispam)', { silent: silentAtTrigger });
                 groupCache.delete(sender);
                 console.log(`[ANTI SPAM] Temp kicked: ${sender.split('@')[0]}`);
             }

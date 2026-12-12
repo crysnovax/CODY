@@ -47,8 +47,9 @@ function cleanup(group, user) {
     }
 }
 
-// When the user's privacy settings block direct adds, fall back to sending a
-// group invite link to their DM so they can join back themselves.
+// When the user's privacy settings block direct adds, send a recovery invite
+// to their DM even in silent mode; silence suppresses public group notices,
+// not the private link the user needs to rejoin.
 // (@crysnovax—FIX08-07-26)
 async function sendInviteFallback(sock, group, user) {
     try {
@@ -138,6 +139,7 @@ async function scheduleReAdd(sock, group, user) {
     if (timers.has(key)) clearTimeout(timers.get(key));
 
     timers.set(key, setTimeout(async () => {
+        const silent = Boolean(kicks[group]?.[user]?.silent);
         const added = await reAdd(sock, group, user);
         if (!added) {
             // Direct add not confirmed — most likely privacy settings block it.
@@ -145,10 +147,12 @@ async function scheduleReAdd(sock, group, user) {
             const invited = await sendInviteFallback(sock, group, user);
             if (invited) {
                 try {
-                    await sock.sendMessage(group, {
-                        text: `ᯤ @${user.split('@')[0]} couldn't be added back automatically — invite sent instead.`,
-                        mentions: [user]
-                    });
+                    if (!silent) {
+                        await sock.sendMessage(group, {
+                            text: `ᯤ @${user.split('@')[0]} couldn't be added back automatically — invite sent instead.`,
+                            mentions: [user]
+                        });
+                    }
                 } catch {}
                 cleanup(group, user);
                 return;
@@ -158,23 +162,25 @@ async function scheduleReAdd(sock, group, user) {
             scheduleReAdd(sock, group, user);
             return;
         }
-        try {
-            await sock.sendMessage(group, {
-                text: `ᯤ @${user.split('@')[0]} auto re-added after the temp kick`,
-                mentions: [user]
-            });
-        } catch {}
+        if (!silent) {
+            try {
+                await sock.sendMessage(group, {
+                    text: `ᯤ @${user.split('@')[0]} auto re-added after the temp kick`,
+                    mentions: [user]
+                });
+            } catch {}
+        }
         cleanup(group, user);
     }, remaining));
 }
 
-async function tkick(sock, group, user, ms, reason = 'Temp kick') {
+async function tkick(sock, group, user, ms, reason = 'Temp kick', options = {}) {
     if (isTkicked(group, user)) return false;
 
     if (!ms || ms <= 0) ms = 5 * 60 * 1000; // default 5 minutes
 
     kicks[group] = kicks[group] || {};
-    kicks[group][user] = { until: Date.now() + ms, reason, time: Date.now() };
+    kicks[group][user] = { until: Date.now() + ms, reason, time: Date.now(), silent: Boolean(options.silent) };
     saveKicks();
 
     try {

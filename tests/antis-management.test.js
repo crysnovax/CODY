@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { read, setModerationEnabled, isModerationEnabled } = require('../src/Plugin/moderationControl');
 const antis = require('../src/Commands/Admin/antis');
+const antimode = require('../src/Commands/Admin/antimode');
 const adminwatch = require('../src/Commands/Admin/adminwatch');
 const clearwarn = require('../src/Commands/Admin/clearwarn');
 const plogme = require('../src/Commands/Core/plogme');
@@ -29,11 +30,14 @@ test('moderation master switch defaults on and can be toggled per group', () => 
 test('antis, clearwarn, and alladmin expose distinct admin controls', () => {
     clearRegistry();
     addCommand(antis);
+    addCommand(antimode);
     addCommand(adminwatch);
     addCommand(clearwarn);
     addCommand(require('../src/Commands/Admin/alladmin'));
     assert.equal(getCommand('antis'), antis);
     assert.equal(getCommand('antisystem'), antis);
+    assert.equal(getCommand('antimode'), antimode);
+    assert.equal(getCommand('moderationmode'), antimode);
     assert.equal(getCommand('adminwatch'), adminwatch);
     assert.equal(getCommand('admin-watch'), adminwatch);
     assert.equal(getCommand('clearwarn'), clearwarn);
@@ -42,9 +46,9 @@ test('antis, clearwarn, and alladmin expose distinct admin controls', () => {
 });
 
 test('plogme cannot intercept or disable moderation-control commands', () => {
-    for (const name of ['antis', 'antisystem', 'antimoderation', 'moderation', 'adminwatch', 'admin-watch', 'clearwarn', 'alladmin']) {
+    for (const name of ['antis', 'antisystem', 'antimoderation', 'moderation', 'antimode', 'moderationmode', 'adminwatch', 'admin-watch', 'clearwarn', 'alladmin']) {
     assert.equal(plogme.isCommandToggled(name), false, name);
     assert.equal(plogme.toggleCommand(name, true), false, name);
   }
-    assert.equal(plogme.getToggledList().some(name => ['antis', 'antisystem', 'alladmin'].includes(name)), false);
+    assert.equal(plogme.getToggledList().some(name => ['antis', 'antisystem', 'antimode', 'alladmin'].includes(name)), false);
 });

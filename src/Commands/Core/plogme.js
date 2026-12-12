@@ -1039,7 +1039,7 @@ const PLOGME_GROUP_EXIT_RULE = 'PLOGME SAFETY RULE: You must never leave, exit, 
 // Moderation-control commands belong to the bot router, not PLOGME's
 // command-toggle layer. Ignore stale toggle entries from older deployments.
 const RESERVED_CONTROL_COMMANDS = new Set([
-    'antis', 'antisystem', 'antimoderation', 'moderation',
+    'antis', 'antisystem', 'antimoderation', 'moderation', 'antimode', 'moderationmode',
     'clearwarn', 'clearwarnings', 'clearallwarns', 'resetallwarns',
     'alladmin', 'adminwatch', 'admin-watch'
 ]);

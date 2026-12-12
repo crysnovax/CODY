@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapViewOnce } = require('../../Plugin/viewOnce');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -577,7 +577,7 @@ module.exports.handleAntiLink = async function(sock, m, mek) {
             mek?.__deleteKey, m.__deleteKey, mek?.key, m.key);
 
         if (action === 'delete') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antilink', {
                 text: `ⓘ @${sender.split('@')[0]} *Link detected!*\nLinks are not allowed here. ${deleted ? 'Message deleted.' : 'I detected it, but WhatsApp rejected deletion.'} ಥ⁠‿⁠ಥ`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -599,21 +599,21 @@ module.exports.handleAntiLink = async function(sock, m, mek) {
                 delete warns[warnKey];
                 saveWarns(warns);
 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antilink', {
                     text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED*\n3/3 warnings - Sent a link.`,
                     mentions: [sender]
                 }).catch(() => {});
 
                 await sock.groupParticipantsUpdate(group, [sender], 'remove').catch(() => {});
             } else {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antilink', {
                     text: `⚠︎ @${sender.split('@')[0]} *Warning ${warnCount}/3*\nLinks are not allowed. ${3 - warnCount} more = kick! ಥ⁠‿⁠ಥ`,
                     mentions: [sender]
                 }).catch(() => {});
             }
         }
         else if (action === 'kick') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antilink', {
                 text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED* for sending a link.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -626,12 +626,12 @@ module.exports.handleAntiLink = async function(sock, m, mek) {
             const durText = cfg.tkickDuration || '5m';
             const durMs = parseTime(durText) || 5 * 60 * 1000;
 
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antilink', {
                 text: `⏱️ @${sender.split('@')[0]} *TEMP KICKED* for sending a link — auto re-added after ${durText}.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'sent a link (antilink)');
+            await tkick(sock, group, sender, durMs, 'sent a link (antilink)', { silent: isModerationSilent(group, 'antilink') });
         }
 
         try {

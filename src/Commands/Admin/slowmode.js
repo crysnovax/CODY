@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { messageParticipantCandidates, findMatchingParticipant, normalizeJid } = require('../../Plugin/identityUtils');
+const { sendModerationNotice } = require('../../Plugin/moderationControl');
 const DB_PATH = path.join(process.cwd(), 'database', 'slowmode.json');
 const lastMessageAt = new Map();
 const lastNoticeAt = new Map();
@@ -66,7 +67,7 @@ const plugin = {
                 const key = `bot-admin:${m.chat}`;
                 if (now - (lastNoticeAt.get(key) || 0) > 300_000) {
                     lastNoticeAt.set(key, now);
-                    await sock.sendMessage(m.chat, { text: 'Slowmode needs the bot to be a group admin so it can remove extra messages.' }, { quoted: mek }).catch(() => {});
+                    await sendModerationNotice(sock, m.chat, 'slowmode', { text: 'Slowmode needs the bot to be a group admin so it can remove extra messages.' }, { quoted: mek }).catch(() => {});
                 }
                 return false;
             }
@@ -89,7 +90,7 @@ const plugin = {
             const noticeKey = `member:${key}`;
             if (now - (lastNoticeAt.get(noticeKey) || 0) > cfg.intervalMs) {
                 lastNoticeAt.set(noticeKey, now);
-                await sock.sendMessage(m.chat, {
+                await sendModerationNotice(sock, m.chat, 'slowmode', {
                     text: `@${senderId.split('@')[0]} slowmode is on. Please wait ${Math.ceil((cfg.intervalMs - (now - previous)) / 1000)}s before posting again.`,
                     mentions: [m.sender],
                 }, { quoted: mek }).catch(() => {});

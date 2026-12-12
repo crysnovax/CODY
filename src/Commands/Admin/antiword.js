@@ -1,7 +1,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -224,7 +224,7 @@ module.exports.handleAntiWord = async function(sock, m, mek) {
         await sock.sendMessage(group, { delete: m.key }).catch(() => {});
 
         if (action === 'delete') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antiword', {
                 text: `ⓘ @${sender.split('@')[0]} *Banned word detected!* \nYour message was deleted. ಥ⁠‿⁠ಥ`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -251,21 +251,21 @@ module.exports.handleAntiWord = async function(sock, m, mek) {
                 delete warns[warnKey];
                 saveWarns(warns);
                 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antiword', {
                     text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED* \n3/3 warnings - Banned words.`,
                     mentions: [sender]
                 }).catch(() => {});
                 
                 await sock.groupParticipantsUpdate(group, [sender], 'remove').catch(() => {});
             } else {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antiword', {
                     text: `⚠︎ @${sender.split('@')[0]} *Warning ${warnCount}/3*\nBanned words are not allowed. ${3 - warnCount} more = kick! ಥ⁠‿⁠ಥ`,
                     mentions: [sender]
                 }).catch(() => {});
             }
         }
         else if (action === 'kick') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antiword', {
                 text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED* for using a banned word.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -277,12 +277,12 @@ module.exports.handleAntiWord = async function(sock, m, mek) {
             const durText = cfg.tkickDuration || '5m';
             const durMs = parseTime(durText) || 5 * 60 * 1000;
 
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antiword', {
                 text: `⏱️ @${sender.split('@')[0]} *TEMP KICKED* for using a banned word — auto re-added after ${durText}.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'banned word (antiword)');
+            await tkick(sock, group, sender, durMs, 'banned word (antiword)', { silent: isModerationSilent(group, 'antiword') });
         }
     } catch (err) {
         console.error('[ANTIWORD ERROR]', err.message);

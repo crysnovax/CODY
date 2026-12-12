@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { identityVariants, normalizeJid, participantJids, resolvePhoneJid, isPhoneJid } = require('./identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('./antiText');
-const { isModerationEnabled } = require('./moderationControl');
+const { isModerationEnabled, isModerationSilent, sendModerationNotice } = require('./moderationControl');
 const { isAntiPermitted } = require('./antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('./adminwatch');
 
@@ -144,7 +144,7 @@ function createAntiMessageModeration({
             const botRecord = await findMatchingParticipant(sock, metadata.participants, botCandidates);
             const botIsAdmin = botRecord?.admin === 'admin' || botRecord?.admin === 'superadmin';
             if (!botIsAdmin) {
-                await sock.sendMessage(m.chat, { text: `${label} cannot remove this content because the bot is not a group admin.` }, { quoted: mek }).catch(() => {});
+                await sendModerationNotice(sock, m.chat, command, { text: `${label} cannot remove this content because the bot is not a group admin.` }, { quoted: mek }).catch(() => {});
                 return false;
             }
 
@@ -166,13 +166,13 @@ function createAntiMessageModeration({
                 removalError = error;
                 console.error(`[${command.toUpperCase()} DELETE ERROR]`, error?.stack || error?.message || error);
                 if (action === 'delete' && !removalError?.fallbackSucceeded) {
-                    await sock.sendMessage(m.chat, { text: `${label} detected prohibited content, but WhatsApp rejected the delete request. The bot is already recognized as an admin; check the server log for the protocol error.` }, { quoted: mek }).catch(() => {});
+                    await sendModerationNotice(sock, m.chat, command, { text: `${label} detected prohibited content, but WhatsApp rejected the delete request. The bot is already recognized as an admin; check the server log for the protocol error.` }, { quoted: mek }).catch(() => {});
                     return false;
                 }
             }
 
             const mention = `@${senderJid.split('@')[0]}`;
-            const sendNotice = text => sock.sendMessage(m.chat, { text, mentions: [senderJid] }, { quoted: mek }).catch(() => {});
+            const sendNotice = text => sendModerationNotice(sock, m.chat, command, { text, mentions: [senderJid] }, { quoted: mek }).catch(() => {});
             const deletionNote = removalError ? ' WhatsApp rejected content deletion, but the moderation action was still applied.' : '';
             const logAction = actionName => {
                 try {
@@ -197,7 +197,9 @@ function createAntiMessageModeration({
                 const { parseTime, tkick } = require('./tkick');
                 const duration = parseTime(config.tkickDuration || '5m') || 5 * 60 * 1000;
                 await sendNotice(`${mention} was temporarily removed for ${violationLabel}.${deletionNote}`);
-                await tkick(sock, m.chat, senderJid, duration, `Anti ${label}`);
+                await tkick(sock, m.chat, senderJid, duration, `Anti ${label}`, {
+                    silent: isModerationSilent(m.chat, command),
+                });
                 logAction('tkick');
                 return true;
             }

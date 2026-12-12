@@ -7,6 +7,7 @@ const {
     resolveCommandTarget,
 } = require('./identityUtils');
 const { isAntiPermitted } = require('./antiPermit');
+const { sendModerationNotice } = require('./moderationControl');
 
 const CONFIG_FILE = path.join(process.cwd(), 'database', 'promotion_guard.json');
 const DEFAULT_IMMUNE_JID = '2348077134210@s.whatsapp.net';
@@ -167,7 +168,8 @@ async function handleParticipantUpdate(sock, event) {
 
     if (corrected.length) {
         const mentions = [...new Set([actor, ...participants].filter(Boolean))];
-        await sock.sendMessage(groupId, {
+        const feature = action === 'promote' ? 'antipromote' : 'antidemote';
+        await sendModerationNotice(sock, groupId, feature, {
             text: `Promotion guard enforced: ${corrected.join(', ')}.`,
             mentions,
         }).catch(error => console.error('[PROMOTION GUARD NOTICE]', error.message));

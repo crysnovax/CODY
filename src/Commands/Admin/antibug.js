@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeJid, resolvePhoneJid, isPhoneJid } = require('../../Plugin/identityUtils');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 
@@ -143,7 +143,7 @@ async function tryRevoke(sock, chat, key) {
   }
 }
 async function safeNotice(sock, chat, text, quoted, mentions = []) {
-  try { return await sock.sendMessage(chat, { text, mentions }, { quoted }); } catch { return null; }
+  try { return await sendModerationNotice(sock, chat, 'antibug', { text, mentions }, { quoted }); } catch { return null; }
 }
 async function localFallback(sock, chat, notice) {
   // WhatsApp does not let a non-admin revoke somebody else’s message. The
@@ -230,7 +230,7 @@ const plugin = {
           if (action === 'kick') await sock.groupParticipantsUpdate(m.chat, [sender.jid], 'remove').catch(() => {});
           else {
             const { parseTime, tkick } = require('../../Plugin/tkick');
-            await tkick(sock, m.chat, sender.jid, parseTime(config.tkickDuration || '5m') || 300000, 'AntiBug').catch(() => {});
+            await tkick(sock, m.chat, sender.jid, parseTime(config.tkickDuration || '5m') || 300000, 'AntiBug', { silent: isModerationSilent(m.chat, 'antibug') }).catch(() => {});
           }
         }
       } else if (action === 'warn') {

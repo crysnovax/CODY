@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, findMatchingParticipant } = require('../../Plugin/identityUtils');
@@ -176,7 +176,7 @@ module.exports.handleAntiGM = async function(sock, m, mek) {
         await sock.sendMessage(group, { delete: m.key }).catch(() => {});
 
         if (action === 'delete') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antigm', {
                 text: `ⓘ @${sender.split('@')[0]} *Status mention detected!* \nStatus mentions are not allowed here. Message deleted. ಥ⁠‿⁠ಥ`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -203,21 +203,21 @@ module.exports.handleAntiGM = async function(sock, m, mek) {
                 delete warns[warnKey];
                 saveWarns(warns);
                 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antigm', {
                     text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED* \n3/3 warnings - Status mentions.`,
                     mentions: [sender]
                 }).catch(() => {});
                 
                 await sock.groupParticipantsUpdate(group, [sender], 'remove').catch(() => {});
             } else {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antigm', {
                     text: `⚠︎ @${sender.split('@')[0]} *Warning ${warnCount}/3*\nStatus mentions are not allowed. ${3 - warnCount} more = kick! ಥ⁠‿⁠ಥ`,
                     mentions: [sender]
                 }).catch(() => {});
             }
         }
         else if (action === 'kick') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antigm', {
                 text: `ಠ_ಠ @${sender.split('@')[0]} *KICKED* for status mentioning.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
@@ -230,12 +230,12 @@ module.exports.handleAntiGM = async function(sock, m, mek) {
             const durText = db[group].tkickDuration || '5m';
             const durMs = parseTime(durText) || 5 * 60 * 1000;
 
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antigm', {
                 text: `⏱️ @${sender.split('@')[0]} *TEMP KICKED* for status mentioning — auto re-added after ${durText}.`,
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'status mention (antigm)');
+            await tkick(sock, group, sender, durMs, 'status mention (antigm)', { silent: isModerationSilent(group, 'antigm') });
         }
 
         console.log(`[ANTIGM] ${action} → ${sender.split('@')[0]} | status mention`);

@@ -5,12 +5,19 @@ const { normalizePoolcardButton, normalizePoolcardButtonMessage } = require('./p
 const { isAllAdminEnabled, hasAllAdminAccess, isAllAdminCommandBlocked, canManageAllAdmin } = require('./allAdminAccess');
 const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } = require('./identityUtils');
 const executionToggle = require('./executionToggle');
+const { setModerationSilent, isModerationSilent } = require('./moderationControl');
 const chalk = require('chalk');
 const fs    = require('fs');
 const path  = require('path');
 
 const ENV_PATH  = path.join(process.cwd(), '.env');
 const cooldowns = new Map();
+const SILENT_MODE_COMMANDS = new Set([
+    'antilink', 'antigm', 'antibot', 'antiforward', 'antigroupstatus', 'antiword', 'antitag',
+    'antispam', 'antivv', 'antiimage', 'antivideo', 'antiaudio', 'antivoice', 'antidoc',
+    'antipoll', 'antievent', 'antinewcomer', 'antiraid', 'antilocation', 'anticontact',
+    'antibug', 'antipromote', 'antidemote', 'nosticker', 'slowmode',
+]);
 
 const normalizeJid = (jid = '') => jid.replace(/:\d+@/, '@');
 const isPrivateModeExempt = (cmdName, cmd) => cmdName === 'appeal' || cmd?.allowInPrivateMode === true;
@@ -504,11 +511,30 @@ const handleMessage = async (sock, m, store) => {
         console.log(chalk.cyan(`[CMD] ${prefix}${cmdName} | ${senderNum}${isOwner ? ' [OWNER]' : isDual ? ' [DUAL]' : isSudo ? ' [SUDO]' : ''}`));
 
         try {
-            await cmd.execute(sock, m, {
-                args, text, prefix, command: cmdName, isOwner, isSudo, isDual, isAdmin, isGroupAdmin: isAdmin,
-                isBotAdmin, isOwnerAdmin, isGroup: m.isGroup, groupMeta, reply, config: cfg, store, getVar,
-                sender: m.sender, mentionedJid: m.mentionedJid || []
-            });
+            let skipCommandExecution = false;
+            if (m.isGroup && SILENT_MODE_COMMANDS.has(cmd.name) && cmd.name !== 'antimode') {
+                let silentMode = null;
+                const firstArg = String(args[0] || '').toLowerCase();
+                if (['-silent', '-s', 'silent', 's'].includes(firstArg)) silentMode = true;
+                else if (['-print', '-p', 'print'].includes(firstArg)) silentMode = false;
+                if (silentMode !== null) {
+                    setModerationSilent(m.chat, silentMode, cmd.name);
+                    args = args.slice(1);
+                    text = args.join(' ');
+                    if (!args.length) {
+                        const effective = isModerationSilent(m.chat, cmd.name);
+                        await reply(`${cmd.name} moderation output is ${effective ? 'SILENT' : 'PRINT'}${silentMode && !effective ? ' (group-wide mode is set to print)' : ''}.`);
+                        skipCommandExecution = true;
+                    }
+                }
+            }
+            if (!skipCommandExecution) {
+                await cmd.execute(sock, m, {
+                    args, text, prefix, command: cmdName, isOwner, isSudo, isDual, isAdmin, isGroupAdmin: isAdmin,
+                    isBotAdmin, isOwnerAdmin, isGroup: m.isGroup, groupMeta, reply, config: cfg, store, getVar,
+                    sender: m.sender, mentionedJid: m.mentionedJid || []
+                });
+            }
 
             if (m.isGroup && isAdmin) {
                 try { require('./modLog').recordAdminCommand(m.chat, cmd.name || cmdName, m.sender); } catch {}

@@ -2,7 +2,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates } = require('../../Plugin/identityUtils');
@@ -263,7 +263,7 @@ module.exports.handleAntiTag = async function(sock, m) {
         await sock.sendMessage(group, { delete: m.key }).catch(() => {});
 
         if (action === 'delete') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antitag', {
                 text: `_ಠ_ಠ @${sender.split('@')[0]}_ _*Mass tagging is not allowed here!*_\n\n_${triggerReason}_\n_Message deleted._`,
                 mentions: [sender]
             }, { quoted: m });
@@ -290,21 +290,21 @@ module.exports.handleAntiTag = async function(sock, m) {
                 delete warns[warnKey];
                 saveWarns(warns);
                 
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antitag', {
                     text: `_ಠ_ಠ @${sender.split('@')[0]} *KICKED*_\n_3/3 warnings - Mass tagging._\n\n_${triggerReason}_`,
                     mentions: [sender]
                 });
                 
                 await sock.groupParticipantsUpdate(group, [sender], 'remove').catch(() => {});
             } else {
-                await sock.sendMessage(group, {
+                await sendModerationNotice(sock, group, 'antitag', {
                     text: `_ಠ_ಠ @${sender.split('@')[0]} *Warning ${warnCount}/3*_\n_Mass tagging is not allowed. ${3 - warnCount} more = kick!_\n\n_${triggerReason}_`,
                     mentions: [sender]
                 });
             }
         }
         else if (action === 'kick') {
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antitag', {
                 text: `_ಠ_ಠ @${sender.split('@')[0]} *KICKED for mass tagging!*_\n\n_${triggerReason}_`,
                 mentions: [sender]
             }, { quoted: m });
@@ -316,12 +316,12 @@ module.exports.handleAntiTag = async function(sock, m) {
             const durText = db[group]?.tkickDuration || '5m';
             const durMs = parseTime(durText) || 5 * 60 * 1000;
 
-            await sock.sendMessage(group, {
+            await sendModerationNotice(sock, group, 'antitag', {
                 text: `_⏱️ @${sender.split('@')[0]} *TEMP KICKED for mass tagging!*_\n\n_${triggerReason}_\n_Auto re-added after ${durText}._`,
                 mentions: [sender]
             }, { quoted: m });
 
-            await tkick(sock, group, sender, durMs, 'mass tagging (antitag)');
+            await tkick(sock, group, sender, durMs, 'mass tagging (antitag)', { silent: isModerationSilent(group, 'antitag') });
         }
 
         console.log(`[ANTI TAG] ${action} → ${sender.split('@')[0]} | ${triggerReason}`);
