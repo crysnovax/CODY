@@ -5,7 +5,7 @@ const { normalizeJid, resolvePhoneJid } = require('../../Plugin/identityUtils');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
 const { getMessageText, hasLink } = require('./antilink');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
-const { sendModerationNotice } = require('../../Plugin/moderationControl');
+const { sendModerationNotice, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 
 const DB_PATH = path.join(process.cwd(), 'database', 'antinewcomer.json');
@@ -55,14 +55,14 @@ const plugin = {
     groupOnly: true,
     adminOnly: true,
     reactions: { start: '🛡️', success: '🚫' },
-    execute: async (sock, m, { args = [], reply }) => {
+    execute: async (sock, m, { args = [], reply, prefix = '.' }) => {
         const db = readDB();
         const config = db[m.chat] || (db[m.chat] = { enabled: false, windowMs: 600_000, joined: {} });
         if (!config.joined || typeof config.joined !== 'object') config.joined = {};
         const sub = String(args[0] || 'status').toLowerCase();
         if (sub === 'status') {
             const mins = Math.round((config.windowMs || 600_000) / 60_000);
-            return reply(`*Anti Newcomer Links*\n\n• Status: ${config.enabled ? 'ON' : 'OFF'}\n• New-member link restriction: ${mins} minute(s) after joining\n• Action: DELETE links\n\nCommands:\n• .antinewcomer links 10m\n• .antinewcomer on / off\n• .antinewcomer status`);
+            return reply(`*Anti Newcomer Links*\n\n• Status: ${config.enabled ? 'ON' : 'OFF'}\n• New-member link restriction: ${mins} minute(s) after joining\n• Action: DELETE links\n\nCommands:\n• ${prefix}antinewcomer links 10m\n• ${prefix}antinewcomer on / off\n• ${prefix}antinewcomer status\n\n${formatModerationOutputHelp(m.chat, 'antinewcomer', prefix)}`);
         }
         if (sub === 'off') {
             config.enabled = false;

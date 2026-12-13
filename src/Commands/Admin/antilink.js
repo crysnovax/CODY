@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapViewOnce } = require('../../Plugin/viewOnce');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -274,7 +274,7 @@ module.exports = {
     adminOnly: true,
     reactions: { start: '🖇️', success: '🚫' },
 
-    execute: async (sock, m, { args, reply }) => {
+    execute: async (sock, m, { args, reply, prefix = '.' }) => {
         if (!m.isGroup) return reply('`⚉ Group only`');
 
         const db = loadDB();
@@ -313,7 +313,8 @@ module.exports = {
                 `• .antilink unpermit <url_prefix>\n` +
                 `• .antilink allowlist / permitlist / domainlist\n` +
                 `• .antilink resetwarn @user\n` +
-                `• .antilink clear`
+                `• .antilink clear\n\n` +
+                `${formatModerationOutputHelp(group, 'antilink', prefix)}`
             );
         }
 

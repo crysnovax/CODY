@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { identityVariants, normalizeJid, participantJids, resolvePhoneJid, isPhoneJid } = require('./identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('./antiText');
-const { isModerationEnabled, isModerationSilent, sendModerationNotice } = require('./moderationControl');
+const { isModerationEnabled, isModerationSilent, sendModerationNotice, formatModerationOutputHelp } = require('./moderationControl');
 const { isAntiPermitted } = require('./antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('./adminwatch');
 
@@ -59,7 +59,7 @@ function createAntiMessageModeration({
         groupOnly: true,
         adminOnly: true,
         reactions: { start: '🐾', success: '😡' },
-        execute: async (sock, m, { args, reply }) => {
+        execute: async (sock, m, { args, reply, prefix = '.' }) => {
             const db = readJson(dbPath);
             const config = ensureConfig(db, m.chat);
             const subcommand = args[0]?.toLowerCase();
@@ -67,7 +67,7 @@ function createAntiMessageModeration({
 
             if (!subcommand || subcommand === 'status') {
                 const action = config.action === 'warn' ? 'WARN (3x → KICK)' : config.action.toUpperCase();
-                return reply(`*${label} Settings*\n\n• Status : ${config.enabled ? 'ON' : 'OFF'}\n• Action : ${action}\n\nCommands:\n• .${command} on / off\n• .${command} action <delete|warn|kick|tkick> [5m]\n• .${command} resetwarn @user`);
+                return reply(`*${label} Settings*\n\n• Status : ${config.enabled ? 'ON' : 'OFF'}\n• Action : ${action}\n\nCommands:\n• ${prefix}${command} on / off\n• ${prefix}${command} action <delete|warn|kick|tkick> [5m]\n• ${prefix}${command} resetwarn @user\n\n${formatModerationOutputHelp(m.chat, command, prefix)}`);
             }
             if (subcommand === 'on' || subcommand === 'off') {
                 config.enabled = subcommand === 'on';

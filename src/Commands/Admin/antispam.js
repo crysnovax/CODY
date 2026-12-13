@@ -4,7 +4,7 @@ const path = require('path');
 
 const DB_PATH = path.join(process.cwd(), 'database', 'antispam.json');
 const WARN_DB_PATH = path.join(process.cwd(), 'database', 'antispam_warns.json');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, participantJids } = require('../../Plugin/identityUtils');
@@ -48,7 +48,7 @@ module.exports = {
     adminOnly: true,
     reactions: { start: '🤬', success: '🐾' },
 
-    execute: async (sock, m, { args, reply }) => {
+    execute: async (sock, m, { args, reply, prefix = '.' }) => {
         const db    = loadDB();
         const group = m.chat;
         if (!db[group]) {
@@ -89,7 +89,8 @@ module.exports = {
                 `• .antispam max <number>\n` +
                 `• .antispam time <seconds>\n` +
                 `• .antispam duration <seconds>\n` +
-                `• .antispam resetwarn @user`
+                `• .antispam resetwarn @user\n\n` +
+                `${formatModerationOutputHelp(group, 'antispam', prefix)}`
             );
         }
 

@@ -2,7 +2,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates } = require('../../Plugin/identityUtils');
@@ -112,7 +112,7 @@ module.exports = {
     adminOnly: true,
     reactions: { start: '🛡️', success: '😑' },
 
-    execute: async (sock, m, { args, reply, prefix }) => {
+    execute: async (sock, m, { args, reply, prefix = '.' }) => {
         const db    = loadDB();
         const group = m.chat;
         if (!db[group]) db[group] = { enabled: false, action: 'delete', minTags: 2 };
@@ -140,7 +140,8 @@ module.exports = {
                 `❏• .antitag kick → delete + immediate kick\n` +
                 `❏• .antitag tkick 5m → delete + temp kick\n` +
                 `❏• .antitag min 3 → set minimum mentions\n` +
-                `❏• .antitag resetwarn @user`
+                `❏• .antitag resetwarn @user\n\n` +
+                `${formatModerationOutputHelp(group, 'antitag', prefix)}`
             );
         }
 

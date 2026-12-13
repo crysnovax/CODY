@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeJid } = require('../../Plugin/identityUtils');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
-const { isModerationSilent, sendModerationNotice } = require('../../Plugin/moderationControl');
+const { isModerationSilent, sendModerationNotice, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const DB_PATH = path.join(process.cwd(), 'database', 'antiraid.json');
 const timers = new Map();
 function readDB() {
@@ -169,7 +169,7 @@ const plugin = {
     category: 'Admin',
     groupOnly: true,
     adminOnly: true,
-    execute: async (sock, m, { args = [], reply }) => {
+    execute: async (sock, m, { args = [], reply, prefix = '.' }) => {
         const db = readDB();
         const config = db[m.chat] || (db[m.chat] = {
             enabled: false, threshold: 5, windowMs: 600_000, cooldownMs: 1_800_000,
@@ -177,7 +177,7 @@ const plugin = {
         });
         const sub = String(args[0] || 'status').toLowerCase();
         if (sub === 'status') {
-            return reply(`*Anti-Raid*\n• Status: ${config.enabled ? 'ON' : 'OFF'}\n• Threshold: ${config.threshold} joins / ${Math.round(config.windowMs / 60_000)}m\n• Action: ${config.action}\n• Cooldown: ${Math.round(config.cooldownMs / 60_000)}m\n\nCommands:\n• .antiraid on / off\n• .antiraid threshold 5/10m\n• .antiraid action approval / notify\n• .antiraid cooldown 30m`);
+            return reply(`*Anti-Raid*\n• Status: ${config.enabled ? 'ON' : 'OFF'}\n• Threshold: ${config.threshold} joins / ${Math.round(config.windowMs / 60_000)}m\n• Action: ${config.action}\n• Cooldown: ${Math.round(config.cooldownMs / 60_000)}m\n\nCommands:\n• ${prefix}antiraid on / off\n• ${prefix}antiraid threshold 5/10m\n• ${prefix}antiraid action approval / notify\n• ${prefix}antiraid cooldown 30m\n\n${formatModerationOutputHelp(m.chat, 'antiraid', prefix)}`);
         }
         if (sub === 'on' || sub === 'off') {
             config.enabled = sub === 'on';

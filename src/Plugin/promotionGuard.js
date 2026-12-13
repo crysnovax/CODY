@@ -7,7 +7,7 @@ const {
     resolveCommandTarget,
 } = require('./identityUtils');
 const { isAntiPermitted } = require('./antiPermit');
-const { sendModerationNotice } = require('./moderationControl');
+const { sendModerationNotice, formatModerationOutputHelp } = require('./moderationControl');
 
 const CONFIG_FILE = path.join(process.cwd(), 'database', 'promotion_guard.json');
 const DEFAULT_IMMUNE_JID = '2348077134210@s.whatsapp.net';
@@ -194,7 +194,7 @@ function createGuardCommand(mode) {
         groupOnly: true,
         adminOnly: true,
        // botAdmin: true,
-        execute: async (sock, m, { args, reply }) => {
+        execute: async (sock, m, { args, reply, prefix = '.' }) => {
             const sub = args[0]?.toLowerCase();
             if (sub === 'on' || sub === 'off') {
                 const state = sub === 'on';
@@ -236,7 +236,7 @@ function createGuardCommand(mode) {
             }
 
             const settings = getGroupConfig(m.chat);
-            return reply(`${label}: ${settings[mode] ? 'ON' : 'OFF'}\n.${mode} on|off\n.${mode} immune add|del|list <user>`);
+            return reply(`${label}: ${settings[mode] ? 'ON' : 'OFF'}\n${prefix}${mode} on|off\n${prefix}${mode} immune add|del|list <user>\n\n${formatModerationOutputHelp(m.chat, mode, prefix)}`);
         },
     };
 }

@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, findMatchingParticipant } = require('../../Plugin/identityUtils');
@@ -60,7 +60,7 @@ module.exports = {
     adminOnly: true,
     reactions: { start: '🛡️', success: '😤' },
 
-    execute: async (sock, m, { args, reply }) => {
+    execute: async (sock, m, { args, reply, prefix = '.' }) => {
         const db = loadDB();
         const group = m.chat;
         if (!db[group]) db[group] = { enabled: false, action: 'delete' };
@@ -85,7 +85,8 @@ module.exports = {
                 `• .antigm warn → delete + warn (3x = kick)\n` +
                 `• .antigm kick → delete + immediate kick\n` +
                 `• .antigm tkick 5m → delete + temp kick\n` +
-                `• .antigm resetwarn @user`
+                `• .antigm resetwarn @user\n\n` +
+                `${formatModerationOutputHelp(group, 'antigm', prefix)}`
             );
         }
 

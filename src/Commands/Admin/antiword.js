@@ -1,7 +1,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -61,7 +61,7 @@ module.exports = {
     adminOnly: true,
     reactions: { start: '🛡️', success: '🗑️' },
 
-    execute: async (sock, m, { args, reply }) => {
+    execute: async (sock, m, { args, reply, prefix = '.' }) => {
         const db    = loadDB();
         const group = m.chat;
         if (!db[group]) db[group] = { enabled: false, words: [], action: 'delete' };
@@ -94,7 +94,8 @@ module.exports = {
                 `• .antiword add <word1> <word2> ...\n` +
                 `• .antiword remove <word>\n` +
                 `• .antiword list\n` +
-                `• .antiword resetwarn @user`
+                `• .antiword resetwarn @user\n\n` +
+                `${formatModerationOutputHelp(group, 'antiword', prefix)}`
             );
         }
 

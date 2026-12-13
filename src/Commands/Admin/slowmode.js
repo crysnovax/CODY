@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { messageParticipantCandidates, findMatchingParticipant, normalizeJid } = require('../../Plugin/identityUtils');
-const { sendModerationNotice } = require('../../Plugin/moderationControl');
+const { sendModerationNotice, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const DB_PATH = path.join(process.cwd(), 'database', 'slowmode.json');
 const lastMessageAt = new Map();
 const lastNoticeAt = new Map();
@@ -28,11 +28,11 @@ const plugin = {
     category: 'Admin',
     groupOnly: true,
     adminOnly: true,
-    execute: async (sock, m, { args = [], reply }) => {
+    execute: async (sock, m, { args = [], reply, prefix = '.' }) => {
         const db = readDB();
         const cfg = db[m.chat] || (db[m.chat] = { enabled: false, intervalMs: 10_000 });
         const sub = String(args[0] || 'status').toLowerCase();
-        if (sub === 'status') return reply(`*Slowmode*\n• Status: ${cfg.enabled ? 'ON' : 'OFF'}\n• Interval: ${Math.round((cfg.intervalMs || 10_000) / 1000)}s\n\nCommands:\n• .slowmode 10s\n• .slowmode on / off\n• .slowmode status`);
+        if (sub === 'status') return reply(`*Slowmode*\n• Status: ${cfg.enabled ? 'ON' : 'OFF'}\n• Interval: ${Math.round((cfg.intervalMs || 10_000) / 1000)}s\n\nCommands:\n• ${prefix}slowmode 10s\n• ${prefix}slowmode on / off\n• ${prefix}slowmode status\n\n${formatModerationOutputHelp(m.chat, 'slowmode', prefix)}`);
         if (sub === 'off') {
             cfg.enabled = false;
             writeDB(db);

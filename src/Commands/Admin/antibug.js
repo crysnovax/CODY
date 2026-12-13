@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeJid, resolvePhoneJid, isPhoneJid } = require('../../Plugin/identityUtils');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 
@@ -184,7 +184,8 @@ const plugin = {
     }
     if (option === 'status') {
       const dm = dmConfig(db);
-      return reply(`*AntiBug Status*\n\n• Current ${target}: ${config.enabled ? 'ON' : 'OFF'}\n• Current action: ${config.action.toUpperCase()}\n• All DMs: ${dm.enabled ? 'ON' : 'OFF'}\n• DM action: ${dm.action.toUpperCase()}\n\nCommands:\n• ${prefix}antibug on | off\n• ${prefix}antibug warn | delete | kick | tkick 5m\n• ${prefix}antibug dm on | off`);
+      const outputHelp = m.chat.endsWith('@g.us') ? `\n\n${formatModerationOutputHelp(m.chat, 'antibug', prefix)}` : '';
+      return reply(`*AntiBug Status*\n\n• Current ${target}: ${config.enabled ? 'ON' : 'OFF'}\n• Current action: ${config.action.toUpperCase()}\n• All DMs: ${dm.enabled ? 'ON' : 'OFF'}\n• DM action: ${dm.action.toUpperCase()}\n\nCommands:\n• ${prefix}antibug on | off\n• ${prefix}antibug warn | delete | kick | tkick 5m\n• ${prefix}antibug dm on | off${outputHelp}`);
     }
     return reply(`Usage: ${prefix}antibug on | off | warn | delete | kick | tkick 5m | dm on | dm off`);
   },

@@ -40,6 +40,19 @@ function setModerationSilent(group, enabled, feature) {
     return data[group];
 }
 
+function formatModerationOutputHelp(group, feature, prefix = '.') {
+    const config = read()[group] || {};
+    const mode = config.silent === true
+        ? 'SILENT (group-wide)'
+        : config.silentFeatures?.[feature] === true
+            ? 'SILENT (this system)'
+            : 'PRINT';
+    const commandPrefix = String(prefix || '.');
+    return `• Notice mode : ${mode}\n` +
+        `• This system : ${commandPrefix}${feature} -s | -p\n` +
+        `• Whole group : ${commandPrefix}antimode silent | print | status`;
+}
+
 async function sendModerationNotice(sock, group, feature, content, options) {
     if (isModerationSilent(group, feature)) return null;
     return sock.sendMessage(group, content, options);
@@ -60,5 +73,6 @@ module.exports = {
     setModerationEnabled,
     isModerationSilent,
     setModerationSilent,
+    formatModerationOutputHelp,
     sendModerationNotice,
 };

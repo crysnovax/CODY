@@ -4,6 +4,7 @@ const fs = require('fs')
 const { exec } = require('child_process')
 const util = require('util')
 const execAsync = util.promisify(exec)
+const MAX_STICKER_AUDIO_SECONDS = 14
 
 // Drafts are intentionally scoped to the chat and sender so one user's add
 // workflow cannot accidentally consume another user's sticker or audio.
@@ -35,14 +36,12 @@ function tempName(prefix, stamp, extension) {
 
 async function encodeAudioBuffer(audioBuffer, stamp, extension = 'mpeg') {
     if (!audioBuffer?.length) throw new Error('Downloaded audio is empty')
-    if (audioBuffer.subarray(0, 4).toString() === 'OggS') {
-        return { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
-    }
-    const inPath = tempName('saudio-in', stamp, extension)
+    const safeExtension = /^[a-z\d]{1,8}$/i.test(String(extension)) ? extension : 'bin'
+    const inPath = tempName('saudio-in', stamp, safeExtension)
     const outPath = tempName('saudio-out', stamp, 'ogg')
     fs.writeFileSync(inPath, audioBuffer)
     try {
-        await execAsync(`ffmpeg -y -i "${inPath}" -c:a libopus -b:a 32k -ar 48000 -ac 1 -t 3 "${outPath}"`)
+        await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0 -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${MAX_STICKER_AUDIO_SECONDS} -f ogg "${outPath}"`)
         const converted = fs.readFileSync(outPath)
         return { url: `data:audio/ogg;base64,${converted.toString('base64')}` }
     } finally {
@@ -64,6 +63,7 @@ function saudioHelp(prefix = '.') {
         `│ ${prefix}saudio <audio-url> — reply to a sticker/image`,
         `│ ${prefix}saudio — reply to a video to make a sticker with its sound`,
         '│',
+        `│ Sticker audio is limited to ${MAX_STICKER_AUDIO_SECONDS} seconds.`,
         '│ Add one sticker and one audio, then use push.',
         '╰──────────────────'
     ].join('\n')
@@ -105,7 +105,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
                     // mono 48 kHz profile as the known-good sticker-audio
                     // fixture. Generic low-bitrate extraction can render the
                     // sticker correctly while WhatsApp rejects its sound.
-                    await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t 3 -f ogg "${oggPath}"`)
+                    await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${MAX_STICKER_AUDIO_SECONDS} -f ogg "${oggPath}"`)
                     audioBuffer = fs.readFileSync(oggPath)
                     if (!audioBuffer.length || audioBuffer.subarray(0, 4).toString() !== 'OggS') throw new Error('Video audio conversion did not produce a valid Ogg stream')
                     stickerAudio = { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
@@ -138,9 +138,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
         const ar = await fetch(audioUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } })
         if (!ar.ok) throw new Error('Audio URL na 404')
         const audioBuffer = Buffer.from(await ar.arrayBuffer())
-        stickerAudio = audioUrl.toLowerCase().split('?')[0].endsWith('.ogg')
-            ? { url: audioUrl }
-            : await encodeAudioBuffer(audioBuffer, stamp, audioUrl.toLowerCase().split('?')[0].split('.').pop() || 'mpeg')
+        stickerAudio = await encodeAudioBuffer(audioBuffer, stamp, audioUrl.toLowerCase().split('?')[0].split('.').pop() || 'mpeg')
     }
 
     return { stickerBuffer, stickerAudio }
@@ -217,5 +215,7 @@ module.exports = {
     addDraftMedia,
     saudioHelp,
     mediaKind,
+    encodeAudioBuffer,
+    MAX_STICKER_AUDIO_SECONDS,
     _drafts: saudioDrafts
 }

@@ -1,1 +1,232 @@
-const a0_0x389550=a0_0x3ab1;function a0_0x3ab1(_0x34ea2f,_0x298a47){_0x34ea2f=_0x34ea2f-0xb7;const _0x1a95ce=a0_0x1a95();let _0x3ab164=_0x1a95ce[_0x34ea2f];return _0x3ab164;}(function(_0x1d788e,_0x30fb0d){const _0x26247e=a0_0x3ab1,_0x3fe36b=_0x1d788e();while(!![]){try{const _0x422982=-parseInt(_0x26247e(0xe1))/0x1+-parseInt(_0x26247e(0xd7))/0x2*(parseInt(_0x26247e(0xd3))/0x3)+parseInt(_0x26247e(0xe2))/0x4*(-parseInt(_0x26247e(0xd5))/0x5)+-parseInt(_0x26247e(0xbd))/0x6+parseInt(_0x26247e(0xc4))/0x7+parseInt(_0x26247e(0xc7))/0x8+parseInt(_0x26247e(0xf1))/0x9;if(_0x422982===_0x30fb0d)break;else _0x3fe36b['push'](_0x3fe36b['shift']());}catch(_0x99f5da){_0x3fe36b['push'](_0x3fe36b['shift']());}}}(a0_0x1a95,0x68c7c));const a0_0x35a38b=a0_0x42a4;function a0_0x42a4(_0x4f02dc,_0x3129f3){_0x4f02dc=_0x4f02dc-0x91;const _0x57192b=a0_0xb4e7();let _0x4b02f2=_0x57192b[_0x4f02dc];return _0x4b02f2;}(function(_0x580740,_0x322e8a){const _0x505ff9=a0_0x3ab1,_0x4c5681=a0_0x42a4,_0x2ba3=_0x580740();while(!![]){try{const _0x33d71a=parseInt(_0x4c5681(0xa8))/0x1*(parseInt(_0x4c5681(0xba))/0x2)+-parseInt(_0x4c5681(0x9b))/0x3+-parseInt(_0x4c5681(0xb4))/0x4+parseInt(_0x4c5681(0x96))/0x5*(parseInt(_0x4c5681(0xa1))/0x6)+parseInt(_0x4c5681(0x91))/0x7+parseInt(_0x4c5681(0xb5))/0x8*(-parseInt(_0x4c5681(0xb2))/0x9)+-parseInt(_0x4c5681(0xbb))/0xa;if(_0x33d71a===_0x322e8a)break;else _0x2ba3[_0x505ff9(0xba)](_0x2ba3['shift']());}catch(_0x20d3dc){_0x2ba3[_0x505ff9(0xba)](_0x2ba3['shift']());}}}(a0_0xb4e7,0xc4359));function a0_0x1a95(){const _0x190eac=['265530vLSjze','center','.mp4','tovideo','72357HbBJXJ','8217937voeMpu','3849195xJEWKj','image/png','2tMELii','6009912uEuHEs','png','message','pages','Media','toBuffer','\x20-i\x20\x22','71742pSTzex','stickertoimg','143254KUgRbU','4NQoamY','existsSync','chat','unlinkSync','../../temp','readFileSync','tovid','download','quoted','48982NExyTZ','test','ffmpeg\x20-y\x20-framerate\x20','metadata','frames_','✘\x20Failed:\x20','11392839ZbkWmD','resize','padStart','toFile','join','all','push','path','exports','3465060FcQVUK','cover','16906240ieSmcc','round','⚉\x20Reply\x20to\x20a\x20sticker','stk_','sendMessage','3726716njKSbk','.webp','565aaggFB','1165144VfPQJQ','.png','61pnmrcz','mkdirSync','delay','toString','frame_%04d.png','frame_'];a0_0x1a95=function(){return _0x190eac;};return a0_0x1a95();}const fs=require('fs'),path=require(a0_0x35a38b(0xc1)),{exec}=require(a0_0x35a38b(0xbf)),sharp=require('sharp');module[a0_0x35a38b(0x97)]={'name':'toimg','alias':[a0_0x35a38b(0xb0),a0_0x35a38b(0x9e),a0_0x35a38b(0xb6),a0_0x35a38b(0xb7)],'category':a0_0x389550(0xdc),'execute':async(_0x53ab3e,_0x123a73,{reply:_0x565985})=>{const _0x58f0d0=a0_0x389550,_0x28d28c=a0_0x35a38b,_0xe645af=_0x123a73[_0x28d28c(0x92)]||_0x123a73,_0x2ee9b9=_0xe645af['mimetype']||'';if(!/webp/[_0x58f0d0(0xec)](_0x2ee9b9)&&!_0xe645af['isSticker'])return _0x565985(_0x28d28c(0xac));try{const _0x11571e=await _0xe645af[_0x28d28c(0xaa)](),_0xec5389=await sharp(_0x11571e)[_0x28d28c(0x98)](),_0x29ea38=_0xec5389[_0x28d28c(0xa2)]>0x1,_0x332b29=path[_0x28d28c(0xab)](__dirname,_0x28d28c(0xbd));if(!fs[_0x58f0d0(0xe3)](_0x332b29))fs[_0x58f0d0(0xca)](_0x332b29,{'recursive':!![]});if(_0x29ea38){const _0x45be04=path[_0x58f0d0(0xb8)](_0x332b29,_0x28d28c(0xa5)+Date[_0x28d28c(0xb9)]()+_0x28d28c(0xa4)),_0x391fb1=_0x45be04[_0x28d28c(0xae)](_0x58f0d0(0xc5),_0x28d28c(0xb3));fs[_0x28d28c(0x9a)](_0x45be04,_0x11571e);const _0xb02ed5=path[_0x28d28c(0xab)](_0x332b29,_0x28d28c(0xc6)+Date[_0x28d28c(0xb9)]());fs[_0x28d28c(0xa9)](_0xb02ed5,{'recursive':!![]});const _0x1d35f4=[];for(let _0x46a899=0x0;_0x46a899<_0xec5389[_0x28d28c(0xa2)];_0x46a899++){_0x1d35f4[_0x28d28c(0xc8)](sharp(_0x11571e,{'page':_0x46a899})[_0x28d28c(0xc5)](0x200,0x200,{'fit':_0x28d28c(0xa6),'position':_0x28d28c(0xc2)})[_0x28d28c(0x94)]()[_0x58f0d0(0xb7)](path[_0x28d28c(0xab)](_0xb02ed5,_0x28d28c(0xc7)+_0x46a899[_0x28d28c(0x99)]()[_0x28d28c(0xbc)](0x4,'0')+_0x28d28c(0xad))));}await Promise[_0x28d28c(0xb8)](_0x1d35f4);const _0x4e1866=_0xec5389[_0x58f0d0(0xcb)]||_0xec5389[_0x28d28c(0xca)]||0x64,_0x25749b=_0x4e1866>0x0?Math[_0x28d28c(0xc9)](0x3e8/_0x4e1866):0xf,_0x2e8232=_0x28d28c(0x9d)+_0x25749b+_0x28d28c(0xa3)+path[_0x28d28c(0xab)](_0xb02ed5,_0x28d28c(0x95))+_0x28d28c(0x93)+_0x391fb1+'\x22';await new Promise((_0x21b044,_0x361580)=>{exec(_0x2e8232,_0x4480b5=>{const _0x8f73ac=a0_0x42a4;fs[_0x8f73ac(0xc3)](_0xb02ed5,{'recursive':!![],'force':!![]});if(_0x4480b5)_0x361580(_0x4480b5);else _0x21b044();});});const _0x21cc5c=fs[_0x28d28c(0xaf)](_0x391fb1);await _0x53ab3e[_0x28d28c(0x9c)](_0x123a73[_0x28d28c(0xb1)],{'video':_0x21cc5c,'mimetype':_0x28d28c(0xc0)},{'quoted':_0x123a73}),fs[_0x58f0d0(0xe5)](_0x45be04),fs[_0x28d28c(0xa0)](_0x391fb1);}else{const _0x5e9c2c=await sharp(_0x11571e)[_0x28d28c(0xc5)](0x200,0x200,{'fit':_0x58f0d0(0xbe),'position':_0x28d28c(0xc2)})['png']()[_0x28d28c(0xbe)]();await _0x53ab3e[_0x28d28c(0x9c)](_0x123a73['chat'],{'image':_0x5e9c2c,'mimetype':_0x28d28c(0xa7)},{'quoted':_0x123a73});}}catch(_0x3c25f0){_0x565985(_0x28d28c(0xc4)+_0x3c25f0[_0x28d28c(0x9f)]);}}};function a0_0xb4e7(){const _0x42598c=a0_0x389550,_0x28ac17=[_0x42598c(0xee),_0x42598c(0xcc),'writeFileSync',_0x42598c(0xcf),_0x42598c(0xc3),_0x42598c(0xed),_0x42598c(0xe8),_0x42598c(0xda),_0x42598c(0xe5),_0x42598c(0xdf),_0x42598c(0xdb),_0x42598c(0xde),_0x42598c(0xc5),_0x42598c(0xc2),_0x42598c(0xbe),_0x42598c(0xd6),_0x42598c(0xc9),_0x42598c(0xca),_0x42598c(0xe9),_0x42598c(0xb8),_0x42598c(0xc1),_0x42598c(0xc8),'replace',_0x42598c(0xe7),'toimage',_0x42598c(0xe4),_0x42598c(0xd8),_0x42598c(0xd1),'3074032Ksplgq','8kAqQsQ',_0x42598c(0xd2),_0x42598c(0xe0),_0x42598c(0xb9),'now',_0x42598c(0xeb),_0x42598c(0xbf),_0x42598c(0xf3),_0x42598c(0xe6),_0x42598c(0xdd),'child_process','video/mp4',_0x42598c(0xbb),_0x42598c(0xd0),'rmSync',_0x42598c(0xf0),_0x42598c(0xf2),_0x42598c(0xef),_0x42598c(0xce),'push',_0x42598c(0xc0),'pageDelay',_0x42598c(0xd4),_0x42598c(0xea),'\x22\x20-vf\x20\x22format=yuv420p\x22\x20-c:v\x20libx264\x20-pix_fmt\x20yuv420p\x20-movflags\x20+faststart\x20-an\x20\x22',_0x42598c(0xd9),_0x42598c(0xcd),_0x42598c(0xc6),_0x42598c(0xbc)];return a0_0xb4e7=function(){return _0x28ac17;},a0_0xb4e7();}
+'use strict'
+
+const fs = require('fs')
+const path = require('path')
+const util = require('util')
+const { execFile } = require('child_process')
+const sharp = require('sharp')
+const execFileAsync = util.promisify(execFile)
+
+const TEMP_DIR = path.join(__dirname, '../../temp')
+const DEFAULT_FRAME_RATE = 15
+
+function unwrapMessage(target) {
+    let current = target?.message || target?.msg || target || {}
+    for (let depth = 0; depth < 4; depth += 1) {
+        const inner = current.viewOnceMessage?.message
+            || current.viewOnceMessageV2?.message
+            || current.ephemeralMessage?.message
+            || current.documentWithCaptionMessage?.message
+        if (!inner) break
+        current = inner
+    }
+    return current
+}
+
+function findStickerAudio(target) {
+    const message = unwrapMessage(target)
+    const wrappers = [target, target?.msg, target?.message, message]
+    for (const wrapper of wrappers) {
+        if (!wrapper || typeof wrapper !== 'object') continue
+        if (wrapper.stickerAudio) return { kind: 'attachment', value: wrapper.stickerAudio }
+        if (wrapper.stickerMessage?.stickerAudio) return { kind: 'attachment', value: wrapper.stickerMessage.stickerAudio }
+        if (wrapper.stickerMessage?.audio) return { kind: 'attachment', value: wrapper.stickerMessage.audio }
+        if (wrapper.stickerMessage?.audioMessage) return { kind: 'message', value: wrapper.stickerMessage.audioMessage }
+    }
+
+    const associatedMessages = [
+        target?.associatedChildMessage,
+        target?.message?.associatedChildMessage,
+        target?.msg?.associatedChildMessage,
+        message?.associatedChildMessage,
+        target?.stickerMessage?.associatedChildMessage,
+        message?.stickerMessage?.associatedChildMessage
+    ]
+    for (const associated of associatedMessages) {
+        const audioMessage = associated?.message?.audioMessage || associated?.audioMessage
+        if (audioMessage) return { kind: 'message', value: audioMessage }
+    }
+
+    for (const wrapper of wrappers) {
+        if (wrapper?.audioMessage) return { kind: 'message', value: wrapper.audioMessage }
+    }
+    return null
+}
+
+function decodeDataUri(value) {
+    if (typeof value !== 'string') return null
+    const match = value.match(/^data:audio\/[\w.+-]+;base64,([\s\S]+)$/i)
+    if (!match) return null
+    return Buffer.from(match[1], 'base64')
+}
+
+async function collectStream(stream) {
+    const chunks = []
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+    return Buffer.concat(chunks)
+}
+
+async function downloadAudioMessage(sock, audioMessage) {
+    if (typeof audioMessage?.download === 'function') {
+        const downloaded = Buffer.from(await audioMessage.download())
+        if (downloaded.length) return downloaded
+    }
+    if (typeof sock?.downloadMediaMessage === 'function') {
+        try {
+            const downloaded = Buffer.from(await sock.downloadMediaMessage(audioMessage, 'buffer'))
+            if (downloaded.length) return downloaded
+        } catch {}
+    }
+
+    let downloadContentFromMessage
+    try {
+        ({ downloadContentFromMessage } = require('plogme'))
+    } catch {}
+    if (typeof downloadContentFromMessage !== 'function') {
+        try {
+            ({ downloadContentFromMessage } = require('@whiskeysockets/baileys'))
+        } catch {}
+    }
+    if (typeof downloadContentFromMessage !== 'function') {
+        throw new Error('No WhatsApp audio downloader is available for this sticker')
+    }
+    return collectStream(await downloadContentFromMessage(audioMessage, 'audio'))
+}
+
+async function resolveAudioAttachment(value) {
+    if (Buffer.isBuffer(value)) return value
+    if (typeof value === 'string') {
+        const data = decodeDataUri(value)
+        if (data) return data
+        if (/^https?:\/\//i.test(value)) {
+            const response = await fetch(value, { headers: { 'User-Agent': 'Mozilla/5.0' } })
+            if (!response.ok) throw new Error(`Could not download sticker audio (${response.status})`)
+            return Buffer.from(await response.arrayBuffer())
+        }
+        return null
+    }
+    if (!value || typeof value !== 'object') return null
+    if (Buffer.isBuffer(value.buffer)) return value.buffer
+    if (Buffer.isBuffer(value.data)) return value.data
+    if (value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.from(value.data)
+    if (typeof value.url === 'string') {
+        const data = decodeDataUri(value.url)
+        if (data) return data
+        if (/^https?:\/\//i.test(value.url)) return resolveAudioAttachment(value.url)
+    }
+    if (typeof value.data === 'string') return resolveAudioAttachment(value.data)
+    if (typeof value.download === 'function') {
+        const downloaded = Buffer.from(await value.download())
+        if (downloaded.length) return downloaded
+    }
+    return null
+}
+
+async function getStickerAudioBuffer(sock, target) {
+    const source = findStickerAudio(target)
+    if (!source) return null
+    const audioBuffer = source.kind === 'message'
+        ? await downloadAudioMessage(sock, source.value)
+        : await resolveAudioAttachment(source.value)
+    if (!audioBuffer?.length) throw new Error('Sticker audio was found but could not be downloaded')
+    return audioBuffer
+}
+
+function getFrameRate(metadata) {
+    const delay = Number(metadata.pageDelay || metadata.delay?.[0] || metadata.delay || 0)
+    if (!Number.isFinite(delay) || delay <= 0) return DEFAULT_FRAME_RATE
+    return Math.max(1, Math.min(30, Math.round(1000 / delay)))
+}
+
+async function saveStickerFrames(stickerBuffer, metadata, framesDir) {
+    const pageCount = Math.max(1, Number(metadata.pages) || 1)
+    const outputs = []
+    for (let page = 0; page < pageCount; page += 1) {
+        const output = path.join(framesDir, `frame_${String(page).padStart(4, '0')}.png`)
+        outputs.push(sharp(stickerBuffer, { page })
+            .resize(512, 512, { fit: 'cover', position: 'centre' })
+            .png()
+            .toFile(output))
+    }
+    await Promise.all(outputs)
+}
+
+async function makeVideoFromFrames({ framesDir, frameRate, audioPath, outputPath }) {
+    const framePattern = path.join(framesDir, 'frame_%04d.png')
+    const args = ['-y']
+
+    if (audioPath) args.push('-stream_loop', '-1')
+    args.push('-framerate', String(frameRate))
+    args.push('-i', framePattern)
+    if (audioPath) args.push('-i', audioPath)
+
+    args.push('-map', '0:v:0')
+    if (audioPath) args.push('-map', '1:a:0')
+    args.push('-vf', 'format=yuv420p', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'fast', '-crf', '23')
+    if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
+    else args.push('-an')
+    args.push('-movflags', '+faststart', outputPath)
+
+    await execFileAsync('ffmpeg', args)
+}
+
+module.exports = {
+    name: 'toimg',
+    alias: ['toimage', 'tovid', 'tovideo', 'stickertoimg'],
+    category: 'Media',
+    desc: 'Convert a sticker to an image or video, preserving sticker audio',
+
+    execute: async (sock, m, { reply }) => {
+        const quoted = m?.quoted || m
+        const message = unwrapMessage(quoted)
+        const mimetype = quoted?.mimetype || quoted?.msg?.mimetype || message?.stickerMessage?.mimetype || ''
+        const isSticker = Boolean(quoted?.isSticker || message?.stickerMessage || String(quoted?.mtype || '').toLowerCase().includes('sticker'))
+        if (!/webp/i.test(mimetype) && !isSticker) return reply('⚉ Reply to a sticker')
+
+        let workDir
+        try {
+            const stickerBuffer = await quoted.download()
+            if (!stickerBuffer?.length) throw new Error('Could not download the sticker')
+            const metadata = await sharp(stickerBuffer).metadata()
+            const frameCount = Math.max(1, Number(metadata.pages) || 1)
+            const audioBuffer = await getStickerAudioBuffer(sock, quoted)
+            fs.mkdirSync(TEMP_DIR, { recursive: true })
+            workDir = fs.mkdtempSync(path.join(TEMP_DIR, 'toimg-'))
+
+            if (frameCount > 1 || audioBuffer) {
+                const framesDir = path.join(workDir, 'frames')
+                fs.mkdirSync(framesDir, { recursive: true })
+                await saveStickerFrames(stickerBuffer, metadata, framesDir)
+                const audioPath = audioBuffer ? path.join(workDir, 'sticker-audio.ogg') : null
+                if (audioPath) fs.writeFileSync(audioPath, audioBuffer)
+                const outputPath = path.join(workDir, 'sticker.mp4')
+                await makeVideoFromFrames({
+                    framesDir,
+                    frameRate: getFrameRate(metadata),
+                    audioPath,
+                    outputPath
+                })
+                const video = fs.readFileSync(outputPath)
+                await sock.sendMessage(m.chat, { video, mimetype: 'video/mp4' }, { quoted: m })
+                return
+            }
+
+            const image = await sharp(stickerBuffer)
+                .resize(512, 512, { fit: 'cover', position: 'centre' })
+                .png()
+                .toBuffer()
+            await sock.sendMessage(m.chat, { image, mimetype: 'image/png' }, { quoted: m })
+        } catch (error) {
+            console.error('[TOIMG]', error)
+            reply(`✘ Failed: ${error?.message || error}`)
+        } finally {
+            if (workDir) {
+                try { fs.rmSync(workDir, { recursive: true, force: true }) } catch {}
+            }
+        }
+    },
+
+    findStickerAudio,
+    getStickerAudioBuffer,
+    makeVideoFromFrames
+}

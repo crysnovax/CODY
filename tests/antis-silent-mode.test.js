@@ -14,6 +14,7 @@ process.chdir(tempDir);
 const control = require(path.join(originalCwd, 'src/Plugin/moderationControl.js'));
 const antimode = require(path.join(originalCwd, 'src/Commands/Admin/antimode.js'));
 const antilink = require(path.join(originalCwd, 'src/Commands/Admin/antilink.js'));
+const antitag = require(path.join(originalCwd, 'src/Commands/Admin/antitag.js'));
 const antiword = require(path.join(originalCwd, 'src/Commands/Admin/antiword.js'));
 const antiraid = require(path.join(originalCwd, 'src/Commands/Admin/antiraid.js'));
 const tkick = require(path.join(originalCwd, 'src/Plugin/tkick.js'));
@@ -90,9 +91,31 @@ test('/antimode silent and print alter only the group-wide output mode', async (
     }
 });
 
+test('moderation settings advertise the group-wide command and per-system switches', async () => {
+    const before = control.read()[GROUP];
+    const replies = [];
+    const reply = async text => replies.push(text);
+    try {
+        control.setModerationSilent(GROUP, true, 'antilink');
+        await antilink.execute({}, { isGroup: true, chat: GROUP }, { args: ['status'], reply, prefix: '/' });
+        await antitag.execute({}, { isGroup: true, chat: GROUP }, { args: ['status'], reply, prefix: '/' });
+        await antimode.execute({}, { chat: GROUP }, { args: ['status'], reply, prefix: '/' });
+
+        assert.match(replies[0], /Notice mode : SILENT \(this system\)/);
+        assert.match(replies[0], /\/antilink -s \| -p/);
+        assert.match(replies[1], /\/antitag -s \| -p/);
+        assert.match(replies[2], /\/antimode silent \| print \| status/);
+        assert.match(replies[2], /Per-system commands/);
+    } finally {
+        restoreGroup(GROUP, before);
+    }
+});
+
 test('the message router consumes -s as a per-system mode switch', async () => {
     const before = control.read()[GROUP];
     const previousPublicMode = configManager.getVar('PUBLIC_MODE');
+    const runtimeConfigPath = path.join(originalCwd, 'database', 'runtime-config.json');
+    const previousRuntimeConfig = fs.readFileSync(runtimeConfigPath);
     const previousRegistry = new Map(commandRegistry.getAll());
     const sent = [];
     const originalModuleLoad = Module._load;
@@ -153,6 +176,7 @@ test('the message router consumes -s as a per-system mode switch', async () => {
         restoreGroup(GROUP, before);
         if (previousPublicMode === undefined) configManager.delVar('PUBLIC_MODE');
         else configManager.setVar('PUBLIC_MODE', previousPublicMode);
+        fs.writeFileSync(runtimeConfigPath, previousRuntimeConfig);
         commandRegistry.clearRegistry();
         for (const [key, command] of previousRegistry) commandRegistry.getAll().set(key, command);
     }
