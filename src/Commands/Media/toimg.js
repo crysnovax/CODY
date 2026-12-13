@@ -11,7 +11,7 @@ const TEMP_DIR = path.join(__dirname, '../../temp')
 const DEFAULT_FRAME_RATE = 15
 
 function unwrapMessage(target) {
-    let current = target?.message || target?.msg || target || {}
+    let current = target?.message || target?.msg || target?.fakeObj?.message || target || {}
     for (let depth = 0; depth < 4; depth += 1) {
         const inner = current.viewOnceMessage?.message
             || current.viewOnceMessageV2?.message
@@ -25,7 +25,7 @@ function unwrapMessage(target) {
 
 function findStickerAudio(target) {
     const message = unwrapMessage(target)
-    const wrappers = [target, target?.msg, target?.message, message]
+    const wrappers = [target, target?.msg, target?.message, target?.fakeObj?.message, message]
     for (const wrapper of wrappers) {
         if (!wrapper || typeof wrapper !== 'object') continue
         if (wrapper.stickerAudio) return { kind: 'attachment', value: wrapper.stickerAudio }
@@ -38,8 +38,10 @@ function findStickerAudio(target) {
         target?.associatedChildMessage,
         target?.message?.associatedChildMessage,
         target?.msg?.associatedChildMessage,
+        target?.fakeObj?.message?.associatedChildMessage,
         message?.associatedChildMessage,
         target?.stickerMessage?.associatedChildMessage,
+        target?.fakeObj?.message?.stickerMessage?.associatedChildMessage,
         message?.stickerMessage?.associatedChildMessage
     ]
     for (const associated of associatedMessages) {

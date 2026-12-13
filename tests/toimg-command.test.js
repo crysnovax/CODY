@@ -85,3 +85,52 @@ test('toimg returns a still sticker with attached audio as an MP4 with audio', a
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('toimg finds audioMessage inside the raw quoted fakeObj envelope', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cody-toimg-raw-audio-test-'))
+  try {
+    const pngPath = path.join(directory, 'frame.png')
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=512x512:d=0.1', '-frames:v', '1', pngPath
+    ], { stdio: 'ignore' })
+    const audioBuffer = makeAudioFile(directory, 'sticker-audio.ogg', 0.8)
+    const toimg = loadToimgWithSharpMock(fs.readFileSync(pngPath))
+    const audioMessage = { mimetype: 'audio/ogg; codecs=opus', ptt: true, url: 'https://example.test/audio.ogg' }
+    const quoted = {
+      mtype: 'stickerMessage',
+      mimetype: 'image/webp',
+      isSticker: true,
+      fakeObj: {
+        key: { remoteJid: '123@s.whatsapp.net', id: 'sticker-with-audio' },
+        message: { stickerMessage: { audioMessage } }
+      },
+      download: async () => Buffer.from('mock webp sticker')
+    }
+    const message = { chat: '123@s.whatsapp.net', key: { id: 'command' }, quoted }
+    const sent = []
+    const replies = []
+    const sock = {
+      downloadMediaMessage: async (media, type) => {
+        assert.equal(media, audioMessage)
+        assert.equal(type, 'buffer')
+        return audioBuffer
+      },
+      sendMessage: async (...args) => sent.push(args)
+    }
+
+    await toimg.execute(sock, message, { reply: async (text) => replies.push(text) })
+
+    assert.equal(replies.length, 0)
+    assert.equal(sent.length, 1)
+    const outputPath = path.join(directory, 'output.mp4')
+    fs.writeFileSync(outputPath, sent[0][1].video)
+    const probe = execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', outputPath
+    ], { encoding: 'utf8' })
+    const streams = JSON.parse(probe).streams
+    assert.ok(streams.some((stream) => stream.codec_type === 'video' && stream.codec_name === 'h264'))
+    assert.ok(streams.some((stream) => stream.codec_type === 'audio' && stream.codec_name === 'aac'))
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
