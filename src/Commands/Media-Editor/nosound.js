@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
 const ffmpegPath = require('ffmpeg-static');
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message');
 
 const TEMP_DIR = path.join(__dirname, '../../../temp');
 
@@ -26,7 +27,8 @@ module.exports = {
     execute: async (sock, m, { reply }) => {
         await sock.sendMessage(m.chat, { react: { text: '🔇', key: m.key } });
 
-        if (!m.quoted || m.quoted.mtype !== 'videoMessage') {
+        const video = m.quoted && getMessageMedia(m.quoted, 'video');
+        if (!video) {
             await sock.sendMessage(m.chat, { react: { text: '🙅', key: m.key } });
             return reply('`✘ Reply to a video to remove its sound!`\n_Example: reply to a video + .nosound_');
         }
@@ -36,7 +38,7 @@ module.exports = {
         const outPath = path.join(TEMP_DIR, `nosound_${ts}_muted.mp4`);
 
         try {
-            const buffer = await m.quoted.download();
+            const buffer = await downloadMessageMedia(sock, m.quoted, video);
             if (!buffer || !buffer.length) return reply('`✘ Failed to download the video`');
             fs.writeFileSync(inPath, buffer);
 

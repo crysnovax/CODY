@@ -4,6 +4,7 @@ const fs = require('fs')
 const { exec } = require('child_process')
 const util = require('util')
 const execAsync = util.promisify(exec)
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message')
 const MAX_STICKER_AUDIO_SECONDS = 14
 
 // Drafts are intentionally scoped to the chat and sender so one user's add
@@ -22,10 +23,11 @@ function getInnerMessage(target) {
 function mediaKind(target) {
     const inner = getInnerMessage(target)
     const type = String(target?.mtype || target?.type || target?.mimetype || '').toLowerCase()
+    const resolved = getMessageMedia(target)
     return {
         sticker: Boolean(inner.stickerMessage) || type.includes('sticker'),
-        image: Boolean(inner.imageMessage) || type.includes('image'),
-        video: Boolean(inner.videoMessage) || type.includes('video'),
+        image: resolved?.kind === 'image' || Boolean(inner.imageMessage) || type.includes('image'),
+        video: resolved?.kind === 'video' || Boolean(inner.videoMessage) || type.includes('video'),
         audio: Boolean(inner.audioMessage) || type.includes('audio')
     }
 }
@@ -75,7 +77,10 @@ async function createStickerAudioPayload(target, audioUrl = '') {
     const kinds = mediaKind(target)
     if (!kinds.sticker && !kinds.image && !kinds.video) throw new Error('Reply to a video, sticker, or image')
 
-    const rawBuffer = await target.download()
+    const resolvedMedia = getMessageMedia(target)
+    const rawBuffer = resolvedMedia
+        ? await downloadMessageMedia(null, target, resolvedMedia)
+        : await target.download()
     if (!rawBuffer?.length) throw new Error('Download empty')
 
     let stickerBuffer

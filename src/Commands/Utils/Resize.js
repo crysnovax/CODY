@@ -2,6 +2,7 @@ const sharp = require('sharp');
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message');
 
 function runFfmpeg(cmd) {
     return new Promise((resolve, reject) => {
@@ -28,12 +29,14 @@ module.exports = {
 
         const quoted = m.quoted;
         const mtype = quoted.mtype || quoted.type || '';
+        const media = getMessageMedia(quoted);
+        const download = () => media ? downloadMessageMedia(sock, quoted, media) : quoted.download();
         const cmd = m.body.toLowerCase().split(/\s+/)[0].slice(1); // remove .
 
         // ── GIF / VIDEO PATH ──
         // WhatsApp GIFs are videoMessage with gifPlayback: true, not real .gif files.
         // sharp cannot read video at all, so this goes through ffmpeg instead.
-        const isVideoType = mtype.includes('video');
+        const isVideoType = media?.kind === 'video' || mtype.includes('video');
         const isGifPlayback = !!(quoted.gifPlayback || quoted.msg?.gifPlayback);
 
         if (isVideoType) {
@@ -58,7 +61,7 @@ module.exports = {
             try {
                 await reply('_*✪ Processing GIF...*_');
 
-                const buffer = await quoted.download();
+                const buffer = await download();
                 if (!buffer || buffer.length < 100) {
                     return reply('_*✘ Failed to download GIF*_');
                 }
@@ -97,7 +100,7 @@ module.exports = {
         }
 
         // ── IMAGE PATH (unchanged from original) ──
-        if (!mtype.includes('image')) {
+        if (media?.kind !== 'image' && !mtype.includes('image')) {
             return reply('⚉ Reply to an *image* or *GIF* (not video/sticker/doc)');
         }
 
@@ -105,7 +108,7 @@ module.exports = {
             await reply('_*✪ Processing image...*_');
 
             // Download image
-            const buffer = await m.quoted.download();
+            const buffer = await download();
             if (!buffer || buffer.length < 100) {
                 return reply('_*✘ Failed to download image*_');
             }

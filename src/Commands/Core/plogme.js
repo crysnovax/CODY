@@ -26,6 +26,7 @@
 // which short-circuits the other handlers. @crysnovax—FIX08-07-26
 const fs = require('fs');
 const path = require('path');
+const { getMessageMedia, downloadMessageMedia, normalizeQuotedMediaMessage } = require('../../Utils/media-message');
 let projectConfig = {};
 const NativeFormData = globalThis.FormData;
 const NativeBlob = globalThis.Blob;
@@ -1278,6 +1279,8 @@ function extractQuotedContext(m) {
 }
 
 function getImagePayload(target) {
+    const resolved = getMessageMedia(target, 'image');
+    if (resolved) return resolved.media;
     const root = target?.message || target?.msg || target || {};
     const layers = [root, root.ephemeralMessage?.message, root.viewOnceMessage?.message,
         root.viewOnceMessageV2?.message, root.documentWithCaptionMessage?.message];
@@ -1372,8 +1375,15 @@ async function transcribeAudioForPlogme(m, options = {}) {
 
 async function downloadImageTarget(target) {
     if (typeof target?.download === 'function') {
-        const buffer = await target.download();
-        if (buffer?.length) return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+        try {
+            const buffer = await target.download();
+            if (buffer?.length) return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+        } catch {}
+    }
+    const resolved = getMessageMedia(target, 'image');
+    if (resolved) {
+        const buffer = await downloadMessageMedia(null, target, resolved);
+        if (buffer?.length) return buffer;
     }
     const image = getImagePayload(target);
     if (!image) throw new Error('Image message payload is unavailable.');
@@ -1884,7 +1894,8 @@ async function runCommandAction(sock, m, opts, target) {
     let cfg = null;
     try { cfg = require('../../settings/config'); } catch {}
     try {
-        const commandResult = await cmd.execute(sock, m, {
+        const commandMessage = normalizeQuotedMediaMessage(m, sock);
+        const commandResult = await cmd.execute(sock, commandMessage, {
             args, reply, prefix, usedPrefix: prefix, command: String(resolvedCommandName).toLowerCase(),
             text: rest.join(' '),
             isOwner: true, isSudo: true, isDual: true,

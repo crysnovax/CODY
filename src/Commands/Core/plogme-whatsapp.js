@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message');
 
 const ROOT = process.cwd();
 const MAX_OUTPUT = 12000;
@@ -94,7 +95,7 @@ function messageState(message, chat = '') {
         quoted: message?.quoted ? {
             id: clean(message.quoted.key?.id || message.quoted.id || ''),
             sender: clean(message.quoted.sender || message.quoted.key?.participant || ''),
-            type: clean(message.quoted.mtype || Object.keys(message.quoted.message || {})[0] || ''),
+        type: clean(getMessageMedia(message.quoted)?.messageType || message.quoted.mtype || Object.keys(message.quoted.message || {})[0] || ''),
             text: clean(message.quoted.text || message.quoted.body || '', 1200)
         } : null
     };
@@ -102,6 +103,8 @@ function messageState(message, chat = '') {
 
 async function downloadQuoted(sock, quoted) {
     if (!quoted) throw new Error('Reply to or quote a media message first.');
+    const resolvedMedia = getMessageMedia(quoted);
+    if (resolvedMedia) return downloadMessageMedia(sock, quoted, resolvedMedia);
     if (typeof quoted.download === 'function') return Buffer.from(await quoted.download());
     if (typeof sock?.downloadMediaMessage === 'function') return Buffer.from(await sock.downloadMediaMessage(quoted, 'buffer'));
     let downloadContentFromMessage;

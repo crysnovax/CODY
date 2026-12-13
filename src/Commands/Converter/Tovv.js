@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('plogme')
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message')
 
 function getQuotedText(quoted) {
     if (!quoted) return ''
@@ -9,7 +9,7 @@ function getQuotedText(quoted) {
     if (typeof messageText === 'string' && messageText.trim()) return messageText
 
     const mtype = quoted.mtype || quoted.type || ''
-    const hasMedia = /image|video|audio|document|sticker/i.test(mtype) ||
+    const hasMedia = Boolean(getMessageMedia(quoted)) || /image|video|audio|document|sticker/i.test(mtype) ||
         ['imageMessage', 'videoMessage', 'audioMessage', 'documentMessage', 'stickerMessage']
             .some(key => message[key])
     if (hasMedia) return ''
@@ -37,7 +37,7 @@ module.exports = {
 
             // ── Detect Media ─────────────────────────
             const quoted = m.quoted ? m.quoted : m
-            const mime = (quoted.msg || quoted).mimetype || ""
+            const media = getMessageMedia(quoted)
             const quotedText = m.quoted ? getQuotedText(quoted) : ''
 
             if (quotedText) {
@@ -57,7 +57,7 @@ module.exports = {
                 return
             }
 
-            if (!/image|video/.test(mime)) {
+            if (!media) {
                 return reply(
 `╭─❍ *TOVV*
 │ ⚠️ Reply to text, image,
@@ -72,18 +72,8 @@ module.exports = {
             })
 
             // ── Download Media ───────────────────────
-            const type = mime.startsWith("video") ? "video" : "image"
-
-            const stream = await downloadContentFromMessage(
-                quoted.msg || quoted,
-                type
-            )
-
-            let buffer = Buffer.from([])
-
-            for await (const chunk of stream) {
-                buffer = Buffer.concat([buffer, chunk])
-            }
+            const type = media.kind
+            const buffer = await downloadMessageMedia(sock, quoted, media)
 
             // ── Send as View Once ────────────────────
             if (type === "image") {

@@ -1,6 +1,7 @@
 'use strict';
 
 const { createAntiMessageModeration } = require('./antiMessageModeration');
+const { getMessageMedia } = require('../Utils/media-message');
 
 function hasMessageType(value, messageType, seen = new WeakSet()) {
     if (!value || typeof value !== 'object' || seen.has(value)) return false;
@@ -15,6 +16,12 @@ function hasMessageType(value, messageType, seen = new WeakSet()) {
 }
 
 function createMediaAnti({ command, aliases, label, description, messageType, violationLabel, databaseName, warningDatabaseName }) {
+    const mediaKind = messageType === 'imageMessage' ? 'image'
+        : messageType === 'videoMessage' ? 'video'
+        : null;
+    const matches = message => mediaKind
+        ? Boolean(getMessageMedia(message, mediaKind))
+        : hasMessageType(message, messageType);
     const plugin = createAntiMessageModeration({
         command,
         aliases,
@@ -22,10 +29,10 @@ function createMediaAnti({ command, aliases, label, description, messageType, vi
         description,
         databaseName,
         warningDatabaseName,
-        detector: message => hasMessageType(message, messageType),
+        detector: matches,
         violationLabel
     });
-    plugin.hasMessageType = value => hasMessageType(value, messageType);
+    plugin.hasMessageType = matches;
     plugin.handleAnti = plugin.handleModeration;
     return plugin;
 }

@@ -6,6 +6,7 @@ const { isAllAdminEnabled, hasAllAdminAccess, isAllAdminCommandBlocked, canManag
 const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } = require('./identityUtils');
 const executionToggle = require('./executionToggle');
 const { setModerationSilent, isModerationSilent } = require('./moderationControl');
+const { normalizeQuotedMediaMessage } = require('../Utils/media-message');
 const chalk = require('chalk');
 const fs    = require('fs');
 const path  = require('path');
@@ -529,7 +530,8 @@ const handleMessage = async (sock, m, store) => {
                 }
             }
             if (!skipCommandExecution) {
-                await cmd.execute(sock, m, {
+                const commandMessage = normalizeQuotedMediaMessage(m, sock);
+                await cmd.execute(sock, commandMessage, {
                     args, text, prefix, command: cmdName, isOwner, isSudo, isDual, isAdmin, isGroupAdmin: isAdmin,
                     isBotAdmin, isOwnerAdmin, isGroup: m.isGroup, groupMeta, reply, config: cfg, store, getVar,
                     sender: m.sender, mentionedJid: m.mentionedJid || []
