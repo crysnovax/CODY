@@ -692,12 +692,18 @@ async function recoverVVReactTarget(sock, targetKey) {
 
 // A reaction is delivered with `key` set to the reacted message and
 // `reaction.key` set to the reaction stanza. The bot runs on the user's own
-// account, so the user's own reaction has `fromMe: true` and no participant;
-// both cases must resolve to the same account identity for the opt-in check.
-function vvReactIdentities(sock, reactionKey, reaction) {
-  const { normalizeJid } = require('./vvreact');
-  const ownJid = normalizeJid(sock?.user?.id);
-  const identities = [
+// account, so the user's own reaction has `fromMe: true` and no participant.
+// WhatsApp can report the same account as a phone-number JID or as a LID, so
+// every candidate is expanded to all of its known forms before the opt-in
+// check. One exact string match is not enough: the owner and sudo users can
+// send `.vvreact on` in one form and react in the other.
+async function vvReactIdentities(sock, reactionKey, reaction) {
+  const { normalizeJid, jidVariants } = require('./vvreact');
+  const ownJids = [sock?.user?.id, sock?.user?.lid, sock?.user?.jid]
+    .map(normalizeJid)
+    .filter(Boolean);
+
+  const direct = [
     reaction?.senderId,
     reaction?.senderIdAlt,
     reaction?.participant,
@@ -705,18 +711,45 @@ function vvReactIdentities(sock, reactionKey, reaction) {
     reactionKey?.participantAlt,
   ].map(normalizeJid).filter(jid => jid && !jid.endsWith('@g.us'));
 
-  const isOwn = Boolean(reactionKey?.fromMe) || Boolean(ownJid && identities.includes(ownJid));
-  if (isOwn && ownJid) {
-    identities.unshift(ownJid);
-    if (reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us') && !reactionKey.fromMe) {
-      identities.push(normalizeJid(reactionKey.remoteJid));
-    }
-  } else if (!identities.length && reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us')) {
+  const isOwn = reactionKey?.fromMe === true ||
+    direct.some(jid => ownJids.includes(jid));
+
+  const raw = [...direct];
+  if (isOwn) {
+    raw.unshift(...ownJids);
+  } else if (!raw.length && reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us')) {
     // Direct chat: the reaction stanza's chat JID is the reactor.
-    identities.push(normalizeJid(reactionKey.remoteJid));
+    raw.push(normalizeJid(reactionKey.remoteJid));
   }
 
-  return { identities: [...new Set(identities)], ownJid, isOwn };
+  const expanded = new Set();
+  for (const jid of raw) {
+    for (const variant of await jidVariants(sock, jid)) {
+      if (!variant.endsWith('@g.us')) expanded.add(variant);
+    }
+  }
+
+  const identities = [...expanded].sort((left, right) => {
+    const leftPn = left.endsWith('@s.whatsapp.net') ? 0 : 1;
+    const rightPn = right.endsWith('@s.whatsapp.net') ? 0 : 1;
+    return leftPn - rightPn;
+  });
+
+  return { identities, ownJid: ownJids[0] || null, ownJids, isOwn };
+}
+
+// The Store can hold the message under the chat's LID while the reaction
+// carries the phone-number JID (or the other way round). Compare every form.
+async function isSameChat(sock, left, right) {
+  const { normalizeJid, jidVariants } = require('./vvreact');
+  const source = normalizeJid(left);
+  const target = normalizeJid(right);
+  if (!source || !target) return false;
+  if (source === target) return true;
+  const sourceVariants = await jidVariants(sock, source);
+  if (sourceVariants.has(target)) return true;
+  const targetVariants = await jidVariants(sock, target);
+  return [...sourceVariants].some(jid => targetVariants.has(jid));
 }
 
 module.exports.handleVVReact = async function handleVVReact(sock, updates = []) {
@@ -729,20 +762,29 @@ module.exports.handleVVReact = async function handleVVReact(sock, updates = []) 
       const emoji = reaction?.text;
       if (!emoji || !targetKey?.id || !targetKey?.remoteJid || !reactionKey) continue;
 
-      const { identities, ownJid, isOwn } = vvReactIdentities(sock, reactionKey, reaction);
-      if (!identities.length) continue;
+      const { identities, ownJid, ownJids, isOwn } = await vvReactIdentities(sock, reactionKey, reaction);
+      if (!identities.length) {
+        console.warn('[VVREACT] No reactor identity on the reaction stanza');
+        continue;
+      }
 
-      const optedIn = identities.some(jid => isEnabled(jid));
-      if (!optedIn) continue;
+      const { isEnabledAny } = require('./vvreact');
+      const optedIn = isEnabledAny(identities);
+      if (!optedIn) {
+        console.warn('[VVREACT] No opt-in for reactor', identities.join(','));
+        continue;
+      }
 
       // Deliver to the phone-number form when we can resolve it; fall back to
       // the identity we already trust (own account, LID or PN JID).
-      let reactor = null;
-      for (const jid of identities) {
-        const resolved = await resolvePhoneJidWithMetadata(sock, targetKey.remoteJid, [jid]).catch(() => null);
-        if (resolved) { reactor = resolved; break; }
+      let reactor = identities.find(jid => jid.endsWith('@s.whatsapp.net')) || null;
+      if (!reactor) {
+        for (const jid of identities) {
+          const resolved = await resolvePhoneJidWithMetadata(sock, targetKey.remoteJid, [jid]).catch(() => null);
+          if (resolved) { reactor = resolved; break; }
+        }
       }
-      if (!reactor) reactor = isOwn ? ownJid : normalizeJid(identities[0]);
+      if (!reactor) reactor = (isOwn ? ownJid : null) || normalizeJid(identities[0]);
       if (!reactor) continue;
 
       const { recovered, remoteJids } = await recoverVVReactTarget(sock, targetKey);
@@ -750,9 +792,17 @@ module.exports.handleVVReact = async function handleVVReact(sock, updates = []) 
         console.warn('[VVREACT] No stored copy for reaction target', targetKey.id);
         continue;
       }
-      if (recovered.key?.remoteJid && !remoteJids.includes(recovered.key.remoteJid)) {
-        console.warn('[VVREACT] Recovered message is from another chat', recovered.key.remoteJid);
-        continue;
+      if (recovered.key?.remoteJid) {
+        let sameChat = remoteJids.includes(recovered.key.remoteJid);
+        if (!sameChat) {
+          for (const jid of [targetKey.remoteJid, targetKey.remoteJidAlt]) {
+            if (jid && await isSameChat(sock, jid, recovered.key.remoteJid)) { sameChat = true; break; }
+          }
+        }
+        if (!sameChat) {
+          console.warn('[VVREACT] Recovered message is from another chat', recovered.key.remoteJid);
+          continue;
+        }
       }
       if (!isViewOnceEnvelope(recovered.message)) {
         console.warn('[VVREACT] Reaction target is not view-once', targetKey.id);
@@ -786,7 +836,11 @@ module.exports.handleVVReact = async function handleVVReact(sock, updates = []) 
           console.warn('[VVREACT DOWNLOAD]', downloaded.error?.message || downloaded.error);
         }
       }
-      if (!delivered) continue;
+      if (!delivered) {
+        console.warn('[VVREACT] Could not deliver the unlocked media');
+        continue;
+      }
+      console.log('[VVREACT] Delivered unlocked view-once to', reactor);
 
       // Ask WhatsApp to remove the reaction stanza. Some clients/servers reject
       // deleting another participant's reaction; delivery is still successful.

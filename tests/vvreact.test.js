@@ -223,6 +223,105 @@ test('vvreact asks the linked phone for the original stanza and DMs it when only
   assert.equal(sent[0][1].image.toString(), 'downloaded-view-once-bytes');
 });
 
+// WhatsApp can show the owner's account as a LID in the chat where the
+// command was sent and as a phone number on the reaction stanza. The opt-in
+// must match in both directions.
+test('vvreact matches an owner opt-in made as a LID to a phone-number reaction', async t => {
+  snapshotData(t);
+
+  const ownerLid = '100000000000001@lid';
+  const ownerPn = '2348444444444@s.whatsapp.net';
+  const group = 'owner-lid@g.us';
+  const targetKey = { remoteJid: group, id: 'vv-owner-lid-target', fromMe: false };
+  const reactionKey = { remoteJid: group, id: 'vv-owner-lid-reaction', fromMe: true };
+  const sent = [];
+  const sock = {
+    user: { id: ownerPn, lid: '100000000000001:3@lid' },
+    signalRepository: {
+      lidMapping: {
+        getPNForLID: async jid => (String(jid).startsWith('100000000000001') ? ownerPn : null),
+      },
+    },
+    store: { loadMessage: async () => fullViewOnceEnvelope(targetKey) },
+    sendMessage: async (...args) => { sent.push(args); return {}; },
+  };
+
+  await enable(ownerLid);
+  assert.equal(vvreact.isEnabled(ownerPn), false);
+
+  await vv.handleVVReact(sock, [{
+    key: targetKey,
+    reaction: { text: '❤️', key: reactionKey },
+  }]);
+
+  assert.equal(sent[0][0], ownerPn);
+  assert.equal(sent[0][1].image.toString(), 'downloaded-view-once-bytes');
+});
+
+// A sudo user can opt in with their phone-number JID and then react with the
+// LID form (or the other way round) without running the command again.
+test('vvreact matches a phone-number opt-in to a LID reaction for a sudo user', async t => {
+  snapshotData(t);
+
+  const sudoPn = '2348555555555@s.whatsapp.net';
+  const sudoLid = '100000000000002@lid';
+  const group = 'sudo-lid@g.us';
+  const targetKey = { remoteJid: group, id: 'vv-sudo-target', fromMe: false };
+  const reactionKey = { remoteJid: group, id: 'vv-sudo-reaction', participant: sudoLid, participantAlt: sudoPn };
+  const sent = [];
+  const sock = {
+    user: { id: '2348999999999@s.whatsapp.net' },
+    signalRepository: {
+      lidMapping: {
+        getPNForLID: async jid => (String(jid).startsWith('100000000000002') ? sudoPn : null),
+      },
+    },
+    store: { loadMessage: async () => fullViewOnceEnvelope(targetKey) },
+    sendMessage: async (...args) => { sent.push(args); return {}; },
+  };
+
+  await enable(sudoPn);
+
+  await vv.handleVVReact(sock, [{
+    key: targetKey,
+    reaction: { text: '🔥', key: reactionKey },
+  }]);
+
+  assert.equal(sent[0][0], sudoPn);
+  assert.equal(sent[0][1].image.toString(), 'downloaded-view-once-bytes');
+});
+
+test('vvreact accepts the stored target when the chat JID is the LID form', async t => {
+  snapshotData(t);
+
+  const user = '2348666666666@s.whatsapp.net';
+  const groupPn = '120363000000000001@g.us';
+  const groupLid = '120363000000000001@lid';
+  const targetKey = { remoteJid: groupPn, id: 'vv-chat-form-target', fromMe: false };
+  const reactionKey = { remoteJid: groupPn, id: 'vv-chat-form-reaction', participant: user };
+  const stored = fullViewOnceEnvelope({ remoteJid: groupLid, id: targetKey.id });
+  const sent = [];
+  const sock = {
+    user: { id: '2348999999999@s.whatsapp.net' },
+    signalRepository: {
+      lidMapping: {
+        getPNForLID: async jid => (String(jid).startsWith('120363000000000001') ? groupPn : null),
+      },
+    },
+    store: { loadMessage: async () => stored },
+    sendMessage: async (...args) => { sent.push(args); return {}; },
+  };
+
+  await enable(user);
+  await vv.handleVVReact(sock, [{
+    key: targetKey,
+    reaction: { text: '👀', key: reactionKey },
+  }]);
+
+  assert.equal(sent[0][0], user);
+  assert.equal(sent[0][1].image.toString(), 'downloaded-view-once-bytes');
+});
+
 test('vvreact does not DM anything when the target view-once message is unavailable', async t => {
   snapshotData(t);
 
