@@ -101,6 +101,14 @@ module.exports = function setupMessageHandler(sock, customStore, handleMessage, 
     // manager. Keep the active CODY store available for messageSecret lookups.
     global.__codyMessageStore = customStore;
 
+    // Listen for opted-in view-once reactions as soon as this socket is live,
+    // rather than waiting for the first `.vv` command to attach a handler.
+    try {
+        require('./src/Commands/Converter/view-once.js').attachVVReact?.(sock);
+    } catch (err) {
+        console.error('[VVREACT LISTENER ERROR]', err?.message || err);
+    }
+
     // Keep plaintext ProtocolMessage edits, messages.update edits, and
     // SecretEncryptedMessage edits on exactly the same moderation path.
     const editAntiHandlers = [

@@ -15,6 +15,7 @@ let autoVVChats = {};
 let listenerAttached = false;
 const processedAutoVV = new Map();
 const AUTO_VV_DEDUPE_TTL_MS = 10 * 60 * 1000;
+const vvReactSockets = new WeakSet();
 
 try {
   if (fs.existsSync(DATA_FILE)) {
@@ -569,6 +570,7 @@ module.exports = {
             const reactor = update.reaction?.senderId || update.reaction?.participant;
 
             if (!reactedEmoji || !reactionTriggers[reactor]) return;
+            if (require('./vvreact').isEnabled(reactor)) return;
             if (reactedEmoji !== reactionTriggers[reactor]) return;
 
             const msg = await sock.loadMessage(update.key.remoteJid, update.key.id);
@@ -606,6 +608,81 @@ module.exports = {
       reply(`╭─❍ *CRYSNOVA AI V2.0*\n│ ✘ Error unlocking view-once.\n│ Reason: ${reason}\n╰──────────────────`);
     }
   }
+};
+
+// Process vvreact opt-in reactions using the same message-store recovery and
+// envelope-aware downloader as `.vv`/`.vvp`. The target key comes from the
+// reaction stanza; the recovered envelope must match that exact message.
+module.exports.handleVVReact = async function handleVVReact(sock, updates = []) {
+  const { isEnabled } = require('./vvreact');
+  for (const update of updates || []) {
+    try {
+      const reaction = update?.reaction;
+      const targetKey = update?.key;
+      const reactionKey = reaction?.key;
+      const emoji = reaction?.text;
+      if (!emoji || !targetKey?.id || !targetKey?.remoteJid || !reactionKey) continue;
+      if (reactionKey.fromMe) continue;
+
+      const rawReactor = reaction?.senderId || reactionKey.participant || reactionKey.remoteJid;
+      if (!rawReactor || rawReactor.endsWith('@g.us')) continue;
+
+      const remoteJids = [...new Set([targetKey.remoteJid, targetKey.remoteJidAlt].filter(Boolean))];
+      const resolvedReactor = await resolvePhoneJidWithMetadata(
+        sock,
+        targetKey.remoteJid,
+        [rawReactor]
+      ).catch(() => null);
+      const reactor = resolvedReactor || rawReactor;
+      if (!isEnabled(reactor) && !isEnabled(rawReactor)) continue;
+      const recovered = await recoverMessageByKey({
+        store: sock.store || global.__codyMessageStore,
+        sock,
+        remoteJids,
+        id: targetKey.id,
+      }).catch(() => null);
+      if (!recovered?.message || recovered.key?.id !== targetKey.id) continue;
+      if (!remoteJids.includes(recovered.key?.remoteJid)) continue;
+      if (!isViewOnceEnvelope(recovered.message)) continue;
+
+      const content = envelopeContent(recovered);
+      const found = findMedia(content);
+      if (!found) {
+        const text = findViewOnceText(content);
+        if (!text) continue;
+        await sock.sendMessage(reactor, { text });
+      } else {
+        const downloaded = await attemptMediaDownload(sock, recovered, recovered);
+        if (!downloaded.downloaded?.buffer) continue;
+        const { type, media, buffer } = downloaded.downloaded;
+        const payload = buildMediaPayload(
+          type,
+          buffer,
+          media,
+          `╭─❍ *CRYSNOVA AI V2.0*\n│ ✓ View-once saved privately via ${emoji}\n╰──────────────────`
+        );
+        if (!payload) continue;
+        await sendUnlockedMedia(sock, reactor, type, buffer, payload, {});
+      }
+
+      // Ask WhatsApp to remove the reaction stanza. Some clients/servers reject
+      // deleting another participant's reaction; delivery is still successful.
+      if (reactionKey.id && reactionKey.remoteJid) {
+        await sock.sendMessage(reactionKey.remoteJid, { delete: reactionKey }).catch(() => {});
+      }
+    } catch (error) {
+      console.warn('[VVREACT]', error?.message || error);
+    }
+  }
+};
+
+module.exports.attachVVReact = function attachVVReact(sock) {
+  if (!sock?.ev?.on || vvReactSockets.has(sock)) return false;
+  vvReactSockets.add(sock);
+  sock.ev.on('messages.reaction', updates => {
+    void module.exports.handleVVReact(sock, updates);
+  });
+  return true;
 };
 
 // Called before command dispatch so AutoVV also handles view-once media
