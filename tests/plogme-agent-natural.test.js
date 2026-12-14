@@ -132,9 +132,59 @@ test('eval_js runs inside the bot with the live sock and m in scope', async () =
 test('the classifier knows that eval_js has the live socket and group status is real', () => {
     const prompt = plogme.buildClassifierPrompt('run this code with eval');
     assert.match(prompt, /eval_js runs INSIDE the bot/);
+    assert.match(prompt, /sock\.sendMention/);
+    assert.match(prompt, /Never send a bare\/raw LID as message text/);
     assert.match(prompt, /groupStatus: true/);
     assert.match(prompt, /COMPOUND REQUEST/);
     assert.match(prompt, /never answer with the code pasted back/i);
+});
+
+test('eval_js exposes sock.sendMention and sends a structured LID mention', async () => {
+    const sent = [];
+    const sock = { sendMessage: async (chatJid, payload) => { sent.push({ chatJid, payload }); return { key: { id: 'eval-mention-send' } }; } };
+    const m = { chat: '120363000000000001@g.us', key: { id: 'eval-mention-key' } };
+    const result = await plogme.runJavaScriptInBot(
+        "await sock.sendMention(m.chat, 'Please review this', ['120495928283239@lid']); 'tagged'",
+        sock, m, {}
+    );
+    assert.equal(result.ok, true, result.error);
+    assert.equal(typeof sock.sendMention, 'function');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].chatJid, m.chat);
+    assert.equal(sent[0].payload.text, 'Please review this @120495928283239');
+    assert.deepEqual(sent[0].payload.mentions, ['120495928283239@lid']);
+});
+
+test('send_message automatically tags the referenced participant with structured metadata', async () => {
+    const mentionCalls = [];
+    const sock = {
+        sendMessage: async () => { throw new Error('sendMessage should not bypass sendMention'); },
+        sendMention: async (...args) => { mentionCalls.push(args); return { key: { id: 'agent-mention-send' } }; }
+    };
+    const chat = `agent-mention-${process.pid}@g.us`;
+    const m = { chat, isGroup: true, mentionedJid: ['120495928283239@lid'], key: { id: 'agent-mention-key' } };
+    const result = await plogme.executeIntent(sock, m, {
+        userRequest: 'Tag him and send Please review this', reply: async () => {}
+    }, { action: 'send_message', text: 'Please review this' });
+    assert.equal(result.verified, true);
+    assert.equal(mentionCalls.length, 1);
+    assert.equal(mentionCalls[0][0], chat);
+    assert.equal(mentionCalls[0][1], 'Please review this');
+    assert.deepEqual(mentionCalls[0][2], ['120495928283239@lid']);
+});
+
+test('narration converts a known raw LID tag into structured mention metadata', async () => {
+    const calls = [];
+    const m = { mentionedJid: ['120495928283239@lid'] };
+    const narrated = plogme.withNaturalToolNarration({
+        naturalLanguage: true,
+        narrateAI: async () => 'Promoting @120495928283239 now.',
+        reply: async (...args) => calls.push(args)
+    }, 'promote the mentioned user', {}, m);
+    await narrated.reply('Promoting user now.');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], 'Promoting @120495928283239 now.');
+    assert.deepEqual(calls[0][1], { mentions: ['120495928283239@lid'] });
 });
 
 test('contribute mode stays silent when the judge says the message is not directed', async () => {

@@ -703,6 +703,53 @@ async function enforceReplyLanguage(answer, userText) {
     return value;
 }
 
+// Keep user tags structured end-to-end. Newer Baileys builds expose
+// sock.sendMention(); older Plogme builds get the same API backed by the
+// standard { text, mentions } payload.
+function normalizeMentionJids(values) {
+    if (!Array.isArray(values)) return [];
+    return [...new Set(values.map(value => String(value || '').trim())
+        .filter(value => /^\d{5,}(?::\d+)?@(s\.whatsapp\.net|lid)$/i.test(value)))];
+}
+
+function appendMentionTokens(text, jids) {
+    let body = String(text || '');
+    for (const jid of jids) {
+        const number = jid.split('@')[0].split(':')[0];
+        const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        body = body.replace(new RegExp(`@?${escaped}@(lid|s\\.whatsapp\\.net)`, 'gi'), `@${number}`);
+        if (!new RegExp(`@${escaped}(?!\\d)`).test(body)) body = `${body.trimEnd()} @${number}`.trim();
+    }
+    return body;
+}
+
+function ensureSocketSendMention(sock) {
+    if (typeof sock?.sendMention === 'function') return sock.sendMention.bind(sock);
+    if (!sock || typeof sock.sendMessage !== 'function') return null;
+    const sendMention = async function (jid, text, mentions, options = {}) {
+        if (typeof text !== 'string') throw new TypeError('sendMention text must be a string');
+        const mentionJids = normalizeMentionJids(mentions);
+        if (!mentionJids.length) throw new TypeError('sendMention requires at least one valid PN or LID JID');
+        return this.sendMessage(jid, {
+            text: appendMentionTokens(text, mentionJids),
+            mentions: mentionJids
+        }, options || {});
+    };
+    try {
+        Object.defineProperty(sock, 'sendMention', { configurable: true, writable: true, value: sendMention });
+        return sock.sendMention.bind(sock);
+    } catch {
+        return sendMention.bind(sock);
+    }
+}
+
+function matchingMentionJidsInText(text, m) {
+    const numbers = new Set([...String(text || '').matchAll(/@(\d{5,})(?!\d)|\b(\d{5,})(?::\d+)?@(lid|s\.whatsapp\.net)\b/gi)].map(match => match[1] || match[2]));
+    if (!numbers.size) return [];
+    const candidates = [ ...(m?.mentionedJid || []), m?.quoted?.sender, m?.quoted?.key?.participant ].filter(Boolean);
+    return normalizeMentionJids(candidates).filter(jid => numbers.has(jid.split('@')[0].split(':')[0]));
+}
+
 async function naturalizeToolMessage(message, options = {}) {
     const fallback = String(message || '').trim();
     if (!fallback || options.naturalLanguage !== true) return fallback;
@@ -747,6 +794,7 @@ function stripCodeFence(code) {
 async function runJavaScriptInBot(code, sock, m, opts = {}) {
     const source = stripCodeFence(code);
     if (!source) return { ok: false, error: 'no code was supplied', output: '' };
+    ensureSocketSendMention(sock);
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     const chat = m?.chat || opts.chat || '';
     const reply = typeof opts.reply === 'function' ? opts.reply : async () => {};
@@ -783,17 +831,25 @@ async function runJavaScriptInBot(code, sock, m, opts = {}) {
     }
 }
 
-function withNaturalToolNarration(opts = {}, userRequest = '') {
+function withNaturalToolNarration(opts = {}, userRequest = '', sock = null, m = null) {
     if (opts.naturalLanguage !== true) return opts;
     const baseReply = opts.reply;
     const baseProgress = opts.progress;
     if (typeof baseReply !== 'function' && typeof baseProgress !== 'function') return opts;
-    const narrated = { ...opts, userRequest };
+    const narrated = { ...opts, userRequest, sock };
     if (typeof baseReply === 'function') {
-        narrated.reply = async message => baseReply(await naturalizeToolMessage(message, narrated));
+        narrated.reply = async message => {
+            const text = await naturalizeToolMessage(message, narrated);
+            const mentions = matchingMentionJidsInText(text, m);
+            return mentions.length ? baseReply(text, { mentions }) : baseReply(text);
+        };
     }
     if (typeof baseProgress === 'function') {
-        narrated.progress = async message => baseProgress(await naturalizeToolMessage(message, narrated));
+        narrated.progress = async message => {
+            const text = await naturalizeToolMessage(message, narrated);
+            const mentions = matchingMentionJidsInText(text, m);
+            return mentions.length ? baseProgress(text, { mentions }) : baseProgress(text);
+        };
     }
     return narrated;
 }
@@ -2576,6 +2632,8 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- "run an isolated executable" -> {"action":"isolated_command","command":"node","args":["--version"]}\n` +
         `- "run/evaluate this JavaScript/Python/Shell" or "use Python/JavaScript/Shell to solve this" -> use eval_js, eval_python, or eval_shell; if needed, write the short code yourself from the request and execute it. Do not route language evaluation to a similarly named bot command.\n` +
         `- eval_js runs INSIDE the bot: sock, m, chat, reply, sendMessage, opts and require are already in scope, and top-level await works. When the owner pastes snippet using sock or m, pass it unchanged to eval_js — never rewrite it as a child script and never answer with the code pasted back.\n` +
+        `- For a specific-person tag, use await sock.sendMention(groupJid, text, [targetJid]) with the exact PN JID or LID JID from m.mentionedJid, the quoted sender, or verified group context. This creates a real WhatsApp mention rendered as the user's name. Never send a bare/raw LID as message text. If the socket helper is absent, CODY supplies a compatible sock.sendMention shim.\n` +
+        `- When sending a message that tags a person, choose send_message (or send_text) with a "mentions" array containing that person's exact PN/LID JID; CODY sends it via sock.sendMention. Use the incoming @mention or quoted sender as the target, and never put the raw LID in the message body.\n` +
         `- COMPOUND REQUEST: when one message both saves knowledge and asks you to do or try something, use {\"action\":\"plan\",\"goal\":\"...\",\"steps\":[{\"action\":\"new_knowledge\",...},{\"action\":\"<real action>\",...}]} so every part runs. A save is never the whole answer when the message also says try/run/test it.\n` +
         `- "save/learn/remember this to your knowledge" -> {\"action\":\"new_knowledge\",\"title\":\"<short title>\",\"type\":\"workflow\",\"info\":\"<the exact instruction and any code>\",\"steps\":[\"<step>\"]}. A workflow needs at least one step. Never reply with a knowledge note or a code block in place of saving.\n` +
         `- "run the tests" -> {"action":"run_tests"}; "lint/fix this file" -> {"action":"lint_fix","path":"<path>"}\n` +
@@ -2619,7 +2677,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"dependency_status|suggest_dependency|install_dependency","package":"<name>"}\n` +
         `- {"action":"project_index"} {"action":"health"} {"action":"research_web","query":"<topic>"} {"action":"inspect_media"}\n` +
         `- {"action":"list_files","path":"<relative folder>"} {"action":"read_file","path":"<relative file>"} {"action":"rename_file","from":"<source>","to":"<destination>"}\n` +
-        `- {"action":"send_message","jid":"<jid>","text":"<text>"} {"action":"send_location"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
+        `- {"action":"send_message","jid":"<jid>","text":"<text>","mentions":["<PN-or-LID-JID>"]} {"action":"send_location"} {"action":"make_poll","question":"<question>","options":["<option>"]}\n` +
         `- {"action":"get_group_info"} {"action":"get_participants"} {"action":"live_group_state"} {"action":"live_group_permissions"}\n` +
         `- {"action":"live_connection_state"} {"action":"live_socket_capabilities"} {"action":"live_message_context"} {"action":"live_contact_info","jid":"<jid>"}\n` +
         `- {"action":"send_sticker","source":"<workspace path|https URL|data URL>"} or use the current quoted sticker; {"action":"send_sticker_pack","name":"<name>","stickers":["<known URL>"]}\n` +
@@ -2629,7 +2687,7 @@ function buildClassifierPrompt(userText, messageContext = {}, chat = '') {
         `- {"action":"get_message_context"} {"action":"inspect_quoted_message"} {"action":"inspect_chat_state"} {"action":"inspect_command","command":"<name>"} {"action":"test_command","command":"<name>"}\n` +
         `- {"action":"validate_intent","request":"<request>","target":"<target>"} {"action":"verify_result","checks":[{"name":"<check>","ok":true}]} {"action":"retry_command","command":"<name>","args":"<args>","attempts":2}\n` +
         `- {"action":"ask_clarification","question":"<question>","intent":{}} {"action":"request_confirmation","question":"<question>","intent":{}} {"action":"cancel_operation","id":"<operation id>"}\n` +
-        `- {"action":"send_text|reply_to_message","text":"<message>"} {"action":"send_rich_response","text":"<text>","table":{}} {"action":"learn_from_result","command":"<name>","verified":true,"info":"...","steps":["..."]} {"action":"audit_log","event":{}}\n` +
+        `- {"action":"send_text|reply_to_message","text":"<message>","mentions":["<PN-or-LID-JID>"]} {"action":"send_rich_response","text":"<text>","table":{}} {"action":"learn_from_result","command":"<name>","verified":true,"info":"...","steps":["..."]} {"action":"audit_log","event":{}}\n` +
         `- {"action":"plan","goal":"<goal>","steps":[{"action":"<action>","dependsOn":[]}],"dryRun":true|false}\n` +
         `- {"action":"isolated_command","command":"<executable>","args":["<arg>"],"timeout":20000}\n` +
         `- {"action":"creator_contact"} (send the creator VCF only for an explicit current creator/contact request)\n` +
@@ -3815,7 +3873,7 @@ async function executeIntent(sock, m, opts, intent) {
             case 'send_message': {
                 const requestedJid = String(intent.jid || intent.to || '').trim();
                 const requestText = String(opts.userRequest || '').trim();
-                const explicitJid = requestText.match(/\b\d{5,}@(lid|s\.whatsapp\.net|g\.us)\b/i)?.[0] || '';
+                const explicitJid = requestText.match(/\b(?:to|in|at)\s+(?:chat\s+)?(\d{5,}@(lid|s\.whatsapp\.net|g\.us))\b/i)?.[1] || '';
                 // The model may copy an @lid from message context into the
                 // destination even when the user never asked for a different
                 // chat. Never leak a generic send into a private chat: the
@@ -3826,10 +3884,25 @@ async function executeIntent(sock, m, opts, intent) {
                 if (!jid || !message.trim()) { await opts.reply('_✘ Provide both a destination and message text_'); return { handled: true }; }
                 const sender = opts.sendMessage || sock?.sendMessage?.bind(sock);
                 if (typeof sender !== 'function') { await opts.reply('_✘ WhatsApp sender is unavailable_'); return { handled: true }; }
+                const asksForTag = /\b(?:tag|mention)\b/i.test(requestText);
+                const quotedTarget = m?.quoted?.sender || m?.quoted?.key?.participant;
+                const explicitMentionJids = (requestText.match(/\b\d{5,}(?::\d+)?@(lid|s\.whatsapp\.net)\b/gi) || []);
+                const botJids = new Set(normalizeMentionJids([sock?.user?.id, sock?.user?.lid]));
+                const mentionedTargets = normalizeMentionJids(m?.mentionedJid || []).filter(target => !botJids.has(target));
+                const mentionJids = normalizeMentionJids([
+                    ...(Array.isArray(intent.mentions) ? intent.mentions : []),
+                    ...(asksForTag ? mentionedTargets : []),
+                    ...(asksForTag && !mentionedTargets.length && quotedTarget ? [quotedTarget] : []),
+                    ...(asksForTag ? explicitMentionJids : [])
+                ]);
                 const sendKey = agentRuntime.idempotencyKey(intent, { ...opts, chat: m.chat, sender: m.sender || opts.sender });
-                const claim = agentRuntime.claimIdempotency(sendKey, JSON.stringify({ jid, message }));
+                const claim = agentRuntime.claimIdempotency(sendKey, JSON.stringify({ jid, message, mentions: mentionJids }));
                 if (!claim.fresh) return { handled: true, verified: true, duplicate: true, outputs: claim.result, result: claim.result };
-                const sent = await sender(jid, { text: message }, action === 'reply_to_message' ? { quoted: m } : undefined);
+                const sendOptions = action === 'reply_to_message' ? { quoted: m } : undefined;
+                const sendMention = mentionJids.length ? ensureSocketSendMention(sock) : null;
+                const sent = sendMention
+                    ? await sendMention(jid, message, mentionJids, sendOptions)
+                    : await sender(jid, mentionJids.length ? { text: appendMentionTokens(message, mentionJids), mentions: mentionJids } : { text: message }, sendOptions);
                 const delivery = { messageId: sent?.key?.id || null, jid };
                 agentRuntime.completeIdempotency(sendKey, delivery);
                 return { handled: true, verified: Boolean(sent), outputs: delivery };
@@ -4487,7 +4560,7 @@ async function execute(sock, m, opts) {
         // Live requests get natural-language tool narration. Direct callers of
         // executeIntent (including tests and internal adapters) keep their
         // exact deterministic replies unless they opt in explicitly.
-        const agentOpts = withNaturalToolNarration({ ...opts, naturalLanguage: true, userRequest: text }, text);
+        const agentOpts = withNaturalToolNarration({ ...opts, naturalLanguage: true, userRequest: text }, text, sock, m);
 
         const prefix = (() => {
             const raw = getVar('PREFIX', '.');

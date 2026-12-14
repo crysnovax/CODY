@@ -962,9 +962,11 @@ try {
                 if (!_plogmeHandled.has(messageId)) {
                     const sendPlogmeMessage = sock.sendMessage.bind(sock);
                     const plogmeHandled = await plogmeCmd.execute(sock, m, {
-                        reply: async (txt) => {
+                        reply: async (txt, replyOptions = {}) => {
+                            const mentions = Array.isArray(replyOptions?.mentions) ? replyOptions.mentions : undefined;
                             return sendAndRequireKey(sendPlogmeMessage, m.chat, {
-                                text: String(txt || '') + MARKER
+                                text: String(txt || '') + MARKER,
+                                ...(mentions?.length ? { mentions } : {})
                             }, { quoted: m });
                         },
                         sendMessage: (jid, content, opts) => sendAndRequireKey(sendPlogmeMessage, jid, content, opts)
