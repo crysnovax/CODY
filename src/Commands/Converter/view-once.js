@@ -610,11 +610,117 @@ module.exports = {
   }
 };
 
-// Process vvreact opt-in reactions using the same message-store recovery and
-// envelope-aware downloader as `.vv`/`.vvp`. The target key comes from the
-// reaction stanza; the recovered envelope must match that exact message.
+// ───── VVREACT ─────
+// A companion device often receives only a stripped view-once stub (no url,
+// directPath or mediaKey), and the linked phone keeps the only decryptable
+// copy. Ask the phone for the original stanza once, and wait for it, instead of
+// silently dropping the reaction.
+const vvReactResends = new Map();
+const VVREACT_RESEND_TTL_MS = 20_000;
+const VVREACT_RESEND_WAIT_MS = 10_000;
+
+function vvReactScore(envelope) {
+  if (!envelope?.message) return 0;
+  const content = envelopeContent(envelope);
+  const found = findMedia(content);
+  if (found) return isDownloadable(found.media) ? 3 : 1;
+  return findViewOnceText(content) ? 2 : 0;
+}
+
+async function recoverVVReactTarget(sock, targetKey) {
+  const remoteJids = [...new Set([targetKey.remoteJid, targetKey.remoteJidAlt].filter(Boolean))];
+  const recover = () => recoverMessageByKey({
+    store: sock.store || global.__codyMessageStore,
+    sock,
+    remoteJids,
+    id: targetKey.id,
+  }).catch(() => null);
+
+  let recovered = await recover();
+  if (vvReactScore(recovered) >= 3) return { recovered, remoteJids };
+  if (typeof sock?.requestPlaceholderResend !== 'function' || typeof sock?.ev?.on !== 'function') {
+    return { recovered, remoteJids };
+  }
+
+  const now = Date.now();
+  for (const [id, requestedAt] of vvReactResends) {
+    if (now - requestedAt > VVREACT_RESEND_TTL_MS) vvReactResends.delete(id);
+  }
+  if (vvReactResends.has(targetKey.id)) return { recovered, remoteJids };
+  vvReactResends.set(targetKey.id, now);
+
+  const resendKey = {
+    remoteJid: targetKey.remoteJid,
+    id: targetKey.id,
+    fromMe: Boolean(targetKey.fromMe),
+    ...(targetKey.participant ? { participant: targetKey.participant } : {}),
+  };
+
+  let settle;
+  const refreshed = new Promise(resolve => { settle = resolve; });
+  let timer;
+  const onUpdate = () => {
+    void recover().then(candidate => {
+      if (vvReactScore(candidate) > vvReactScore(recovered)) {
+        recovered = candidate;
+        settle(recovered);
+      }
+    }).catch(() => {});
+  };
+
+  try {
+    sock.ev.on('messages.upsert', onUpdate);
+    sock.ev.on('messages.update', onUpdate);
+    timer = setTimeout(() => settle(recovered), VVREACT_RESEND_WAIT_MS);
+    await sock.requestPlaceholderResend(resendKey, { key: resendKey });
+    await refreshed;
+  } catch (error) {
+    console.warn('[VVREACT RESEND]', error?.message || error);
+  } finally {
+    clearTimeout(timer);
+    vvReactResends.delete(targetKey.id);
+    sock.ev.off?.('messages.upsert', onUpdate);
+    sock.ev.off?.('messages.update', onUpdate);
+    sock.ev.removeListener?.('messages.upsert', onUpdate);
+    sock.ev.removeListener?.('messages.update', onUpdate);
+  }
+
+  const latest = await recover();
+  if (vvReactScore(latest) > vvReactScore(recovered)) recovered = latest;
+  return { recovered, remoteJids };
+}
+
+// A reaction is delivered with `key` set to the reacted message and
+// `reaction.key` set to the reaction stanza. The bot runs on the user's own
+// account, so the user's own reaction has `fromMe: true` and no participant;
+// both cases must resolve to the same account identity for the opt-in check.
+function vvReactIdentities(sock, reactionKey, reaction) {
+  const { normalizeJid } = require('./vvreact');
+  const ownJid = normalizeJid(sock?.user?.id);
+  const identities = [
+    reaction?.senderId,
+    reaction?.senderIdAlt,
+    reaction?.participant,
+    reactionKey?.participant,
+    reactionKey?.participantAlt,
+  ].map(normalizeJid).filter(jid => jid && !jid.endsWith('@g.us'));
+
+  const isOwn = Boolean(reactionKey?.fromMe) || Boolean(ownJid && identities.includes(ownJid));
+  if (isOwn && ownJid) {
+    identities.unshift(ownJid);
+    if (reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us') && !reactionKey.fromMe) {
+      identities.push(normalizeJid(reactionKey.remoteJid));
+    }
+  } else if (!identities.length && reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us')) {
+    // Direct chat: the reaction stanza's chat JID is the reactor.
+    identities.push(normalizeJid(reactionKey.remoteJid));
+  }
+
+  return { identities: [...new Set(identities)], ownJid, isOwn };
+}
+
 module.exports.handleVVReact = async function handleVVReact(sock, updates = []) {
-  const { isEnabled } = require('./vvreact');
+  const { isEnabled, normalizeJid } = require('./vvreact');
   for (const update of updates || []) {
     try {
       const reaction = update?.reaction;
@@ -622,48 +728,65 @@ module.exports.handleVVReact = async function handleVVReact(sock, updates = []) 
       const reactionKey = reaction?.key;
       const emoji = reaction?.text;
       if (!emoji || !targetKey?.id || !targetKey?.remoteJid || !reactionKey) continue;
-      if (reactionKey.fromMe) continue;
 
-      const rawReactor = reaction?.senderId || reactionKey.participant || reactionKey.remoteJid;
-      if (!rawReactor || rawReactor.endsWith('@g.us')) continue;
+      const { identities, ownJid, isOwn } = vvReactIdentities(sock, reactionKey, reaction);
+      if (!identities.length) continue;
 
-      const remoteJids = [...new Set([targetKey.remoteJid, targetKey.remoteJidAlt].filter(Boolean))];
-      const resolvedReactor = await resolvePhoneJidWithMetadata(
-        sock,
-        targetKey.remoteJid,
-        [rawReactor]
-      ).catch(() => null);
-      const reactor = resolvedReactor || rawReactor;
-      if (!isEnabled(reactor) && !isEnabled(rawReactor)) continue;
-      const recovered = await recoverMessageByKey({
-        store: sock.store || global.__codyMessageStore,
-        sock,
-        remoteJids,
-        id: targetKey.id,
-      }).catch(() => null);
-      if (!recovered?.message || recovered.key?.id !== targetKey.id) continue;
-      if (!remoteJids.includes(recovered.key?.remoteJid)) continue;
-      if (!isViewOnceEnvelope(recovered.message)) continue;
+      const optedIn = identities.some(jid => isEnabled(jid));
+      if (!optedIn) continue;
+
+      // Deliver to the phone-number form when we can resolve it; fall back to
+      // the identity we already trust (own account, LID or PN JID).
+      let reactor = null;
+      for (const jid of identities) {
+        const resolved = await resolvePhoneJidWithMetadata(sock, targetKey.remoteJid, [jid]).catch(() => null);
+        if (resolved) { reactor = resolved; break; }
+      }
+      if (!reactor) reactor = isOwn ? ownJid : normalizeJid(identities[0]);
+      if (!reactor) continue;
+
+      const { recovered, remoteJids } = await recoverVVReactTarget(sock, targetKey);
+      if (!recovered?.message || recovered.key?.id !== targetKey.id) {
+        console.warn('[VVREACT] No stored copy for reaction target', targetKey.id);
+        continue;
+      }
+      if (recovered.key?.remoteJid && !remoteJids.includes(recovered.key.remoteJid)) {
+        console.warn('[VVREACT] Recovered message is from another chat', recovered.key.remoteJid);
+        continue;
+      }
+      if (!isViewOnceEnvelope(recovered.message)) {
+        console.warn('[VVREACT] Reaction target is not view-once', targetKey.id);
+        continue;
+      }
 
       const content = envelopeContent(recovered);
       const found = findMedia(content);
+      let delivered = false;
       if (!found) {
         const text = findViewOnceText(content);
-        if (!text) continue;
-        await sock.sendMessage(reactor, { text });
+        if (text) {
+          await sock.sendMessage(reactor, { text });
+          delivered = true;
+        }
       } else {
         const downloaded = await attemptMediaDownload(sock, recovered, recovered);
-        if (!downloaded.downloaded?.buffer) continue;
-        const { type, media, buffer } = downloaded.downloaded;
-        const payload = buildMediaPayload(
-          type,
-          buffer,
-          media,
-          `╭─❍ *CRYSNOVA AI V2.0*\n│ ✓ View-once saved privately via ${emoji}\n╰──────────────────`
-        );
-        if (!payload) continue;
-        await sendUnlockedMedia(sock, reactor, type, buffer, payload, {});
+        if (downloaded.downloaded?.buffer) {
+          const { type, media, buffer } = downloaded.downloaded;
+          const payload = buildMediaPayload(
+            type,
+            buffer,
+            media,
+            `╭─❍ *CRYSNOVA AI V2.0*\n│ ✓ View-once saved privately via ${emoji}\n╰──────────────────`
+          );
+          if (payload) {
+            await sendUnlockedMedia(sock, reactor, type, buffer, payload, {});
+            delivered = true;
+          }
+        } else if (downloaded.error) {
+          console.warn('[VVREACT DOWNLOAD]', downloaded.error?.message || downloaded.error);
+        }
       }
+      if (!delivered) continue;
 
       // Ask WhatsApp to remove the reaction stanza. Some clients/servers reject
       // deleting another participant's reaction; delivery is still successful.
