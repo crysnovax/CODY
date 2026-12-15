@@ -43,3 +43,43 @@ test('sticker detection accepts normalized and raw sticker shapes', () => {
     assert.equal(stickerCommand.isStickerMessage({ message: { stickerMessage: {} } }), true);
     assert.equal(stickerCommand.isStickerMessage({ mtype: 'imageMessage' }), false);
 });
+
+test('.sticker handles an interactive message with an attached image', async () => {
+    const sent = [];
+    const image = {
+        mimetype: 'image/jpeg',
+        mediaKey: Buffer.from('image-key'),
+        directPath: '/media/image',
+    };
+    const quoted = {
+        mtype: 'interactiveMessage',
+        fakeObj: {
+            key: { id: 'interactive-image' },
+            message: {
+                interactiveMessage: {
+                    header: { hasMediaAttachment: true, imageMessage: image },
+                    body: { text: 'View-once unlocked.' },
+                },
+            },
+        },
+    };
+    const sock = {
+        downloadMediaMessage: async envelope => {
+            assert.deepEqual(envelope.message, { imageMessage: image });
+            return Buffer.from(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+                'base64'
+            );
+        },
+        sendMessage: async (_chat, content, options) => sent.push({ content, options }),
+    };
+
+    await stickerCommand.execute(sock, {
+        chat: 'group@g.us',
+        quoted,
+        key: { id: 'command-id' },
+    }, { reply: async () => {} });
+
+    assert.equal(sent.length, 1);
+    assert.ok(Buffer.isBuffer(sent[0].content.sticker));
+});

@@ -6,6 +6,7 @@ const { exec } = require('child_process');
 // prebuilt sharp binary (e.g. bot-hosting.net linux-x64).
 const { addExif } = require('../../../library/exif');
 const { getStickerBranding } = require('../../Plugin/packname');
+const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message');
 
 function isStickerMessage(message = {}) {
     return message.mtype === 'stickerMessage'
@@ -21,14 +22,21 @@ module.exports = {
     execute: async (sock, m, { reply }) => {
         const quoted = m.quoted || m;
         const stickerInput = isStickerMessage(quoted);
-        const mime = quoted.mimetype || '';
+        // An unlocked view-once/contact-card message is serialized as an
+        // interactiveMessage, with its actual image/video in header.*Message.
+        // Treat that payload as media here too, even when this command is
+        // invoked outside the normal dispatcher normalization path.
+        const descriptor = getMessageMedia(quoted);
+        const mime = quoted.mimetype || descriptor?.mimetype || '';
 
         if (!stickerInput && !/image|video/.test(mime)) {
             return reply('⚉ Reply to an image, video, or sticker');
         }
 
         try {
-            const media = await quoted.download();
+            const media = typeof quoted.download === 'function'
+                ? await quoted.download()
+                : await downloadMessageMedia(sock, quoted, descriptor);
 
             const { pack: packName, author: packAuthor } = getStickerBranding();
             if (stickerInput) {
