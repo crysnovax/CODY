@@ -143,6 +143,25 @@ async function streamToBuffer(stream) {
     return Buffer.concat(chunks);
 }
 
+// WhatsApp contact-card/view-once unlock messages can carry the real media in
+// interactiveMessage.header. Baileys' envelope downloader only accepts a
+// canonical top-level imageMessage/videoMessage, so give it that shape while
+// keeping the original target available for the other fallbacks.
+function mediaDownloadEnvelope(target, descriptor) {
+    const envelope = target?.fakeObj?.message
+        ? target.fakeObj
+        : (target?.message && target?.key ? target : null);
+    if (!envelope || !descriptor?.media) return envelope;
+
+    const message = envelope.message || {};
+    if (!message.interactiveMessage) return envelope;
+
+    return {
+        ...envelope,
+        message: { [descriptor.messageType]: descriptor.media },
+    };
+}
+
 /** Download media from a quoted-parser object or a full WebMessageInfo. */
 async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(target)) {
     if (!descriptor) throw new Error('No supported image or video payload found');
@@ -156,9 +175,7 @@ async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(t
         } catch {}
     }
 
-    const envelope = target?.fakeObj?.message
-        ? target.fakeObj
-        : (target?.message && target?.key ? target : null);
+    const envelope = mediaDownloadEnvelope(target, descriptor);
     if (typeof sock?.downloadMediaMessage === 'function' && envelope) {
         try {
             const buffer = await sock.downloadMediaMessage(envelope, 'buffer');
@@ -167,25 +184,35 @@ async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(t
     }
 
     // plogme exposes the same transport helpers used by the view-once command.
+    let plogme;
     try {
-        const { downloadMediaMessage, downloadContentFromMessage } = require('plogme');
-        if (typeof downloadMediaMessage === 'function' && envelope) {
-            const buffer = await downloadMediaMessage(envelope, 'buffer', undefined, {
+        plogme = require('plogme');
+    } catch {}
+
+    if (typeof plogme?.downloadMediaMessage === 'function' && envelope) {
+        try {
+            const buffer = await plogme.downloadMediaMessage(envelope, 'buffer', undefined, {
                 logger: console,
                 reuploadRequest: typeof sock?.updateMediaMessage === 'function'
                     ? message => sock.updateMediaMessage(message)
                     : undefined,
             });
             if (buffer?.length) return Buffer.from(buffer);
-        }
-        if (typeof downloadContentFromMessage === 'function') {
+        } catch {}
+    }
+
+    if (typeof plogme?.downloadContentFromMessage === 'function') {
+        try {
             const protocolType = descriptor.messageType === 'documentMessage'
                 ? 'document'
                 : descriptor.kind;
-            return await streamToBuffer(await downloadContentFromMessage(descriptor.media, protocolType));
+            const buffer = await streamToBuffer(
+                await plogme.downloadContentFromMessage(descriptor.media, protocolType)
+            );
+            if (buffer?.length) return buffer;
+        } catch (error) {
+            throw new Error(`Unable to download ${descriptor.kind} media: ${error.message || error}`);
         }
-    } catch (error) {
-        throw new Error(`Unable to download ${descriptor.kind} media: ${error.message || error}`);
     }
 
     throw new Error(`No media downloader is available for ${descriptor.kind} media`);
@@ -200,4 +227,5 @@ module.exports = {
     normalizeQuotedMedia,
     normalizeQuotedMediaMessage,
     downloadMessageMedia,
+    mediaDownloadEnvelope,
 };

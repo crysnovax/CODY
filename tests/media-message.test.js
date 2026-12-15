@@ -7,6 +7,7 @@ const {
     isImageMessage,
     isVideoMessage,
     normalizeQuotedMediaMessage,
+    mediaDownloadEnvelope,
 } = require('../src/Utils/media-message');
 const antiimage = require('../src/Commands/Admin/antiimage');
 const antivideo = require('../src/Commands/Admin/antivideo');
@@ -91,7 +92,25 @@ test('legacy command message normalization exposes canonical mtype and downloade
     assert.equal(normalized.quoted.msg, mediaMessage.interactiveMessage.header.videoMessage);
     assert.equal(originalQuote.mtype, 'interactiveMessage');
     assert.deepEqual(await normalized.quoted.download(), Buffer.from('video-bytes'));
-    assert.equal(receivedEnvelope, originalQuote.fakeObj);
+    assert.notEqual(receivedEnvelope, originalQuote.fakeObj);
+    assert.deepEqual(receivedEnvelope.message, {
+        videoMessage: mediaMessage.interactiveMessage.header.videoMessage,
+    });
+});
+
+test('interactive media downloads use a canonical media envelope', async () => {
+    const mediaMessage = contactCardMedia('image');
+    const originalQuote = {
+        mtype: 'interactiveMessage',
+        fakeObj: { key: { id: 'interactive-image' }, message: mediaMessage },
+    };
+    const descriptor = getMessageMedia(originalQuote);
+    const envelope = mediaDownloadEnvelope(originalQuote, descriptor);
+
+    assert.deepEqual(envelope.message, {
+        imageMessage: mediaMessage.interactiveMessage.header.imageMessage,
+    });
+    assert.equal(envelope.key.id, 'interactive-image');
 });
 
 test('AntiLink still extracts links from interactive contact-card body text', () => {
