@@ -10,8 +10,10 @@ const {
 
 const { unwrap: unwrapViewOnceContainer } = require('../src/Plugin/viewOnce');
 const { recoverMessageByKey } = require('../src/Plugin/messageRecovery');
+const { normalizeMediaMessage } = require('../src/Utils/media-message');
 const smsg = async (sock, m, store) => {
     if (!m) return m
+    let hasCanonicalRootMedia = false
     
     let M = proto.WebMessageInfo
     
@@ -37,6 +39,19 @@ const smsg = async (sock, m, store) => {
         m.msg = m.mtype === 'viewOnceMessage' 
             ? (normalized[m.mtype]?.message?.[getContentType(normalized[m.mtype]?.message)] || {})
             : (normalized[m.mtype] || {})
+
+        // Some WhatsApp clients deliver media-bearing cards as an
+        // interactiveMessage with image/video nested in header.*Message.
+        // Normalize that shape here so every command and listener sees the
+        // same canonical media type, not only the command dispatcher.
+        const rootMedia = normalizeMediaMessage(m, sock)
+        if (rootMedia !== m) {
+            hasCanonicalRootMedia = true
+            m.mtype = rootMedia.mtype
+            m.msg = rootMedia.msg
+            m.mimetype = rootMedia.mimetype
+            m.download = rootMedia.download
+        }
         
         // Safe body / text extraction - no undefined.caption crash
         m.body = ''
@@ -140,10 +155,14 @@ const smsg = async (sock, m, store) => {
             // send direct media with `viewOnce: true` instead of a
             // viewOnceMessageV2 wrapper.
             m.quoted.download = () => sock.downloadMediaMessage(vM)
+
+            // Canonicalize quoted interactive media at serialization time so
+            // all downstream handlers receive imageMessage/videoMessage.
+            m.quoted = normalizeMediaMessage(m.quoted, sock)
         }
     }
     
-    if (m.msg && (m.msg.url || m.msg.directPath || m.msg.mediaKey || m.msg.viewOnce)) {
+    if (!hasCanonicalRootMedia && m.msg && (m.msg.url || m.msg.directPath || m.msg.mediaKey || m.msg.viewOnce)) {
         // Keep the full WebMessageInfo so media re-upload can use its key.
         // Newer WhatsApp clients may expose direct view-once media with only
         // viewOnce=true at the top level instead of a wrapper object.

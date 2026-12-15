@@ -12,6 +12,7 @@ const {
 const antiimage = require('../src/Commands/Admin/antiimage');
 const antivideo = require('../src/Commands/Admin/antivideo');
 const antilink = require('../src/Commands/Admin/antilink');
+const { smsg } = require('../library/serialize');
 
 function contactCardMedia(kind) {
     const messageType = kind === 'video' ? 'videoMessage' : 'imageMessage';
@@ -111,6 +112,53 @@ test('interactive media downloads use a canonical media envelope', async () => {
         imageMessage: mediaMessage.interactiveMessage.header.imageMessage,
     });
     assert.equal(envelope.key.id, 'interactive-image');
+});
+
+test('global serializer canonicalizes interactive media for root and quoted messages', async () => {
+    const chat = 'room@g.us';
+    const imageMessage = contactCardMedia('image');
+    const envelopes = [];
+    const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        decodeJid: jid => jid,
+        downloadMediaMessage: async envelope => {
+            envelopes.push(envelope);
+            return Buffer.from('image-bytes');
+        },
+    };
+
+    const root = await smsg(sock, {
+        key: { remoteJid: chat, id: 'root-interactive', fromMe: false, participant: 'user@s.whatsapp.net' },
+        message: imageMessage,
+    });
+    assert.equal(root.mtype, 'imageMessage');
+    assert.equal(root.msg, imageMessage.interactiveMessage.header.imageMessage);
+    await root.download();
+
+    const quoted = await smsg(sock, {
+        key: { remoteJid: chat, id: 'command', fromMe: false, participant: 'user@s.whatsapp.net' },
+        message: {
+            extendedTextMessage: {
+                text: '.sticker',
+                contextInfo: {
+                    stanzaId: 'interactive-quote',
+                    participant: 'user@s.whatsapp.net',
+                    remoteJid: chat,
+                    quotedMessage: imageMessage,
+                },
+            },
+        },
+    });
+    assert.equal(quoted.quoted.mtype, 'imageMessage');
+    assert.equal(quoted.quoted.msg, imageMessage.interactiveMessage.header.imageMessage);
+    await quoted.quoted.download();
+
+    assert.equal(envelopes.length, 2);
+    for (const envelope of envelopes) {
+        assert.deepEqual(envelope.message, {
+            imageMessage: imageMessage.interactiveMessage.header.imageMessage,
+        });
+    }
 });
 
 test('AntiLink still extracts links from interactive contact-card body text', () => {

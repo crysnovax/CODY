@@ -95,10 +95,10 @@ function getMessageMedia(value, requestedKind, seen = new WeakSet()) {
 function isImageMessage(value) { return Boolean(getMessageMedia(value, 'image')); }
 function isVideoMessage(value) { return Boolean(getMessageMedia(value, 'video')); }
 
-// Legacy commands expect m.quoted.mtype to name the underlying media message
-// and call quoted.download(). Present a compatible view only when the quoted
-// type is a wrapper; keep the original object and serialized envelope intact.
-function normalizeQuotedMedia(target, sock) {
+// Legacy commands expect mtype/msg/download to describe the actual media
+// message. Present that canonical view for every wrapper, including
+// interactiveMessage, while keeping the original object and envelope intact.
+function normalizeMediaMessage(target, sock) {
     const descriptor = getMessageMedia(target);
     if (!descriptor) return target;
     const currentType = target?.mtype || target?.type || '';
@@ -111,12 +111,16 @@ function normalizeQuotedMedia(target, sock) {
         msg: { value: descriptor.media, enumerable: true, configurable: true },
         mimetype: { value: descriptor.mimetype || target?.mimetype, enumerable: true, configurable: true },
         download: {
-            value: () => downloadMessageMedia(sock, target, descriptor),
+            value: () => downloadMessageMedia(sock, target, descriptor, true),
             enumerable: true,
             configurable: true,
         },
     });
     return normalized;
+}
+
+function normalizeQuotedMedia(target, sock) {
+    return normalizeMediaMessage(target, sock);
 }
 
 function normalizeQuotedMediaMessage(message, sock) {
@@ -163,12 +167,12 @@ function mediaDownloadEnvelope(target, descriptor) {
 }
 
 /** Download media from a quoted-parser object or a full WebMessageInfo. */
-async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(target)) {
+async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(target), skipTargetDownload = false) {
     if (!descriptor) throw new Error('No supported image or video payload found');
 
     // Prefer the parser's method when present; it may know how to recover its
     // underlying WebMessageInfo and refresh expired media URLs.
-    if (typeof target?.download === 'function') {
+    if (!skipTargetDownload && typeof target?.download === 'function') {
         try {
             const buffer = await target.download();
             if (buffer?.length) return Buffer.from(buffer);
@@ -225,6 +229,7 @@ module.exports = {
     isImageMessage,
     isVideoMessage,
     normalizeQuotedMedia,
+    normalizeMediaMessage,
     normalizeQuotedMediaMessage,
     downloadMessageMedia,
     mediaDownloadEnvelope,
