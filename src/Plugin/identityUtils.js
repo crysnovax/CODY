@@ -28,30 +28,31 @@ function participantJids(participant) {
 }
 
 function messageParticipantCandidates(message = {}, rawMessage = {}) {
-    const contextInfo = message?.msg?.contextInfo
-        || message?.message?.extendedTextMessage?.contextInfo
-        || message?.message?.imageMessage?.contextInfo
-        || message?.message?.videoMessage?.contextInfo
-        || {};
-    // contextInfo.participant identifies the author of the quoted message on
-    // replies. Prefer the current message's sender fields so moderation does
-    // not attribute a reply (and its link) to the quoted participant.
+    // Never use contextInfo.participant / participantAlt here: they identify
+    // the author of the quoted message on replies, not the member who sent
+    // the reply. Including them made an admin who quoted a member get
+    // moderated under the member's identity.
     return [...new Set([
         message?.sender,
         message?.key?.participant,
         rawMessage?.key?.participant,
         message?.key?.participantAlt,
         rawMessage?.key?.participantAlt,
-        contextInfo.participantAlt,
-        contextInfo.participant,
     ].filter(Boolean).map(normalizeJid))];
 }
 
 function findMatchingParticipant(metadata, candidates = []) {
-    const wanted = new Set(candidates.filter(Boolean).map(normalizeJid));
-    return (metadata?.participants || []).find(participant =>
-        participantJids(participant).some(jid => wanted.has(jid))
-    ) || null;
+    const participants = metadata?.participants || [];
+    const normalized = candidates.filter(Boolean).map(normalizeJid);
+    // Follow candidate priority so the current sender identity wins over
+    // weaker fallback identities, regardless of metadata participant order.
+    for (const candidate of normalized) {
+        const participant = participants.find(entry =>
+            participantJids(entry).includes(candidate)
+        );
+        if (participant) return participant;
+    }
+    return null;
 }
 
 function isAdminParticipant(metadata, candidates = []) {
