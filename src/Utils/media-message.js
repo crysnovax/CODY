@@ -35,15 +35,27 @@ function mediaKindFromMime(mime) {
  * interactiveMessage.header), but never contextInfo/quotedMessage or preview
  * thumbnails, which avoids treating somebody else's quoted media as new media.
  */
+function isStickerMessage(value) {
+    if (!value || typeof value !== 'object') return false;
+    const type = String(value.mtype || value.type || '');
+    if (/sticker/i.test(type)) return true;
+    return contentRoots(value).some(root =>
+        Object.keys(root).some(key => /sticker/i.test(key) && root[key] && typeof root[key] === 'object')
+    );
+}
+
 function getMessageMedia(value, requestedKind, seen = new WeakSet()) {
     if (requestedKind && !['image', 'video'].includes(requestedKind)) return null;
+    // Stickers use image/webp, so the MIME fallback must never promote them to
+    // imageMessage. Commands such as setcmd dispatch on mtype === 'stickerMessage'.
+    if (isStickerMessage(value)) return null;
 
     function visit(node, parentKey = '', depth = 0) {
         if (!node || typeof node !== 'object' || Buffer.isBuffer(node) || depth > 24 || seen.has(node)) return null;
         seen.add(node);
 
         for (const [key, child] of Object.entries(node)) {
-            if (SKIP_KEYS.has(key) || !child || typeof child !== 'object') continue;
+            if (SKIP_KEYS.has(key) || /sticker/i.test(key) || !child || typeof child !== 'object') continue;
             const mappedKind = MESSAGE_MEDIA_KEYS[key];
             const mimeKind = mediaKindFromMime(child.mimetype || child.mimeType || child.mime_type);
             const documentKind = key === 'documentMessage' ? mimeKind : null;

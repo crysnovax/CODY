@@ -161,6 +161,46 @@ test('global serializer canonicalizes interactive media for root and quoted mess
     }
 });
 
+test('sticker messages stay stickerMessage and are not reclassified as images', async () => {
+    const chat = 'room@g.us';
+    const stickerMessage = {
+        stickerMessage: {
+            mimetype: 'image/webp',
+            fileSha256: Buffer.from('sticker-hash'),
+            mediaKey: Buffer.from('sticker-key'),
+            directPath: '/media/sticker',
+            url: 'https://mmg.whatsapp.net/sticker',
+        },
+    };
+    const sock = { user: { id: 'bot@s.whatsapp.net' }, decodeJid: jid => jid };
+
+    assert.equal(getMessageMedia(stickerMessage), null);
+
+    const root = await smsg(sock, {
+        key: { remoteJid: chat, id: 'sticker-root', fromMe: false, participant: 'user@s.whatsapp.net' },
+        message: stickerMessage,
+    });
+    assert.equal(root.mtype, 'stickerMessage');
+    assert.equal(root.message.stickerMessage.fileSha256.toString(), 'sticker-hash');
+
+    const quoted = await smsg(sock, {
+        key: { remoteJid: chat, id: 'setcmd-command', fromMe: false, participant: 'owner@s.whatsapp.net' },
+        message: {
+            extendedTextMessage: {
+                text: '.setcmd ping',
+                contextInfo: {
+                    stanzaId: 'sticker-root',
+                    participant: 'user@s.whatsapp.net',
+                    remoteJid: chat,
+                    quotedMessage: stickerMessage,
+                },
+            },
+        },
+    });
+    assert.equal(quoted.quoted.mtype, 'stickerMessage');
+    assert.equal(quoted.quoted.fileSha256.toString(), 'sticker-hash');
+});
+
 test('AntiLink still extracts links from interactive contact-card body text', () => {
     const message = contactCardMedia('video');
     message.interactiveMessage.header.title = 'CODY';
