@@ -83,16 +83,22 @@ async function playPcmFile(call, filePath) {
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
-    child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    let pending = Buffer.alloc(0);
+
+    child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+    });
+
     const exitPromise = new Promise((resolve, reject) => {
         child.once('error', reject);
-        child.once('close', code => code === 0
-            ? resolve()
-            : reject(new Error(stderr || `FFmpeg exited with code ${code}`)));
+        child.once('close', code => {
+            code === 0
+                ? resolve()
+                : reject(new Error(stderr || `FFmpeg exited with code ${code}`));
+        });
     });
 
     try {
-        let pending = Buffer.alloc(0);
         for await (const chunk of child.stdout) {
             pending = Buffer.concat([pending, chunk]);
             while (true) {
@@ -114,7 +120,9 @@ async function playPcmFile(call, filePath) {
         }
         await exitPromise;
     } finally {
-        child.kill?.('SIGTERM');
+        if (child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGTERM');
+        }
     }
 }
 
