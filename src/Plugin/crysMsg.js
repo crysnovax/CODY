@@ -7,6 +7,7 @@ const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } =
 const executionToggle = require('./executionToggle');
 const { setModerationSilent, isModerationSilent } = require('./moderationControl');
 const { normalizeQuotedMediaMessage } = require('../Utils/media-message');
+const { withRichTableResponse } = require('../Utils/rich-table-response');
 const chalk = require('chalk');
 const fs    = require('fs');
 const path  = require('path');
@@ -166,6 +167,7 @@ const handleMessage = async (sock, m, store) => {
     try {
         if (!m || !m.message) return;
         if (m.key?.remoteJid === 'status@broadcast') return;
+        sock = withRichTableResponse(sock);
 
         // NOTE: passive moderation (antilink / anti-vv / anti-forward /
         // anti-groupstatus / auto-vv / antigm) is intentionally NOT run here.

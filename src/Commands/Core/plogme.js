@@ -1896,6 +1896,7 @@ async function writeFileWithAgentFix(absPath, content, opts, maxTries = 3) {
 
 /* ───────────────────────── control actions (privileged only) ───────────────────────── */
 async function runCommandAction(sock, m, opts, target) {
+    sock = require('../../Utils/rich-table-response').withRichTableResponse(sock);
     const { getCommand } = require('../../Plugin/crysCmd');
     const prefix = resolvePrefix();
     let raw = String(target || '').trim();
