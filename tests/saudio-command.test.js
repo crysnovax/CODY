@@ -116,6 +116,7 @@ test('video saudio extracts a WhatsApp-compatible mono Opus Ogg stream', async (
     });
     const audio = Buffer.from(payload.stickerAudio.url.split(',')[1], 'base64');
     fs.writeFileSync(audioPath, audio);
+    assert.ok(payload.stickerBuffer.length > 0, 'expected a generated animated video sticker');
     const probe = execFileSync('ffprobe', [
       '-v', 'error', '-select_streams', 'a:0',
       '-show_entries', 'stream=codec_name,sample_rate,channels:format=duration',

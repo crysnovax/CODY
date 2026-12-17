@@ -93,7 +93,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
         fs.writeFileSync(inPath, rawBuffer)
         try {
             // Match .sticker: centered 512x512 crop, not letterbox padding.
-            await execAsync(`ffmpeg -y -i "${inPath}" -t 3 -vf "fps=12,scale=512:512:force_original_aspect_ratio=increase,crop=512:512:(iw-ow)/2:(ih-oh)/2,format=yuva420p" -c:v libwebp -lossless 0 -q:v 70 -loop 0 -an "${webpPath}"`)
+            await execAsync(`ffmpeg -y -i "${inPath}" -t ${MAX_STICKER_AUDIO_SECONDS} -vf "fps=12,scale=512:512:force_original_aspect_ratio=increase,crop=512:512:(iw-ow)/2:(ih-oh)/2,format=yuva420p" -c:v libwebp -lossless 0 -q:v 70 -loop 0 -an "${webpPath}"`)
             stickerBuffer = fs.readFileSync(webpPath)
 
             let audioBuffer
