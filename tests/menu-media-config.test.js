@@ -29,13 +29,13 @@ try {
 const envNames = ['MENU_GIF', 'MENU_IMG', 'MENU_VIDEO', 'MENU_URL', 'THUMB_URL'];
 const originalEnv = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
 
-async function runMenu(args = [], prefix = '.') {
+async function runMenu(args = [], prefix = '.', message = { chat: '123@g.us', pushName: 'Tester' }) {
     const sent = { live: [], messages: [] };
     const sock = {
         sendPhotoLive: async (...call) => sent.live.push(call),
         sendMessage: async (...call) => sent.messages.push(call)
     };
-    await menu.execute(sock, { chat: '123@g.us', pushName: 'Tester' }, {
+    await menu.execute(sock, message, {
         args,
         reply: async text => { throw new Error(`Unexpected menu reply: ${text}`); },
         prefix,
@@ -43,6 +43,16 @@ async function runMenu(args = [], prefix = '.') {
     });
     return sent;
 }
+
+test('menu reports private chat for WhatsApp LID and legacy direct-message JIDs', async () => {
+    clearMediaSettings();
+    for (const jid of ['12345@lid', '12345678901@s.whatsapp.net', '12345678901@c.us']) {
+        const sent = await runMenu([], '.', { chat: jid, pushName: 'Tester' });
+        assert.match(sent.live[0][1].caption, /⎔ Chat\s+\.\s+⇆ Private/);
+    }
+    const group = await runMenu([], '.', { chat: '123@g.us', pushName: 'Tester' });
+    assert.match(group.live[0][1].caption, /⎔ Chat\s+\.\s+⇆ Group/);
+});
 
 test('menu displays the configured prefix and prefixes command names only', async t => {
     const originalCategories = menuCategories;

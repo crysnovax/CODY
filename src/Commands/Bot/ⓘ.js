@@ -138,7 +138,9 @@ async function getUserNumber(sock, m) {
 function getChatType(m) {
     const jid = m.chat || m.key?.remoteJid || '';
     if (jid.includes('@g.us')) return 'Group';
-    if (jid.includes('@s.whatsapp.net')) return 'Private';
+    // WhatsApp increasingly represents direct chats with LID JIDs; they are
+    // still private chats even though they do not use the phone-number domain.
+    if (/@(?:s\.whatsapp\.net|c\.us|lid)$/.test(jid)) return 'Private';
     return 'Unknown';
 }
 
