@@ -198,7 +198,7 @@ module.exports = {
                 const mem = plogme.getMemory(m.chat);
                 const facts = plogme.getFacts();
                 return reply(
-                    `_*🧠 PLOGME memory*_\n\n` +
+                    `_*⚉ my memory*_\n\n` +
                     (facts.length ? `_Persistent facts:_\n${facts.map((f, i) => `${i + 1}. ${f}`).join('\n')}\n\n` : '') +
                     (mem.length ? `_Last ${Math.min(mem.length, 10)} turns in this chat:_\n${mem.slice(-10).map(t => `• ${t.role === 'user' ? '👤' : '🤖'} ${String(t.content).slice(0, 60)}`).join('\n')}` : '_Empty_')
                 );
