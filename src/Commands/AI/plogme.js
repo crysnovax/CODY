@@ -20,9 +20,9 @@ module.exports = {
             `╭─❍ *PLOGME* 𓉤
 │
 ` +
-            `│ 🧠 Internal processing AI — auto-reply chatbot + smart bot control.
+            `│ ⚉ Internal processing AI — auto-reply chatbot + smart bot control.
 ` +
-            `│ ✨ Just talk to me — I understand context:
+            `│ ⓘ Just talk to me — I understand context:
 ` +
             `│   • "run the menu command" / "can you ping?"
 ` +
@@ -172,7 +172,7 @@ module.exports = {
                 const statuses = await plogme.getAIModelStatuses();
                 const available = statuses.filter(model => model.available).length;
                 const lines = statuses.map(model =>
-                    `│ ${model.available ? '🟢' : '🔴'} ${model.name}: ${model.available ? 'ONLINE' : 'OFFLINE'}` +
+                    `│ ${model.available ? '✓' : '✘'} ${model.name}: ${model.available ? 'ONLINE' : 'OFFLINE'}` +
                     (model.httpStatus ? ` · HTTP ${model.httpStatus}` : '')
                 );
                 return reply(
@@ -185,12 +185,12 @@ module.exports = {
             case 'status': {
                 return reply(
                     `╭─❍ *PLOGME STATUS*\n│\n` +
-                    `│ 🧠 Personality : ${plogme.getPersonality().slice(0, 40)}…\n` +
+                    `│ ⓘ Personality : ${plogme.getPersonality().slice(0, 40)}…\n` +
                     `│ 𓄄 Training     : ${plogme.getTraining() ? '✓ set' : '—'}\n` +
-                    `│ 🛠️ Dev mode     : ${plogme.isDev() ? '✓ ON' : 'OFF'}\n` +
-                    `│ 📎 Facts        : ${plogme.getFacts().length}\n` +
-                    `│ 🧠 Global toggle : ${plogme.isEnabled() ? '✓ ON' : 'OFF'}\n` +
-                    `│ 🎛️ This chat mode: ${plogme.getMode(m.chat)}\n` +
+                    `│ ♲ Dev mode     : ${plogme.isDev() ? '✓ ON' : 'OFF'}\n` +
+                    `│ ☕︎ Facts        : ${plogme.getFacts().length}\n` +
+                    `│ ☻ Global toggle : ${plogme.isEnabled() ? '✓ ON' : 'OFF'}\n` +
+                    `│ ➲ This chat mode: ${plogme.getMode(m.chat)}\n` +
                     `╰──────────────────`
                 );
             }
