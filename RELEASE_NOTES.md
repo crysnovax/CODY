@@ -2,6 +2,7 @@
 
 ## Social downloader integrations
 
+- Updated and pinned `social-dl` to published npm release 2.4.7, including the repaired DramaFren public OK.ru iframe save path.
 - Updated `social-dl` to published npm release 2.4.4 and pinned the exact version in `package.json` and `package-lock.json`.
 - Updated `social-dl` from 1.3.9 to the latest published npm release 1.4.0. The upgrade brings the refreshed yt-dlp engine, YouTube client fallbacks, and provider retry/fallback handling for common HTTP 403 blocks.
 - Updated `social-dl` to the published npm release 1.3.9 and locked its public npm registry tarball; CODY no longer depends on a GitHub source checkout.
