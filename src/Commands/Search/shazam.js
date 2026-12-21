@@ -141,6 +141,7 @@ async function searchYouTube(title, artist) {
 }
 
 async function downloadThumbnail(url) {
+    if (Buffer.isBuffer(url) && url.length) return url;
     for (const candidate of [url, FALLBACK_THUMBNAIL]) {
         if (!candidate) continue;
         try {

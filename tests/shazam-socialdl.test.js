@@ -50,7 +50,7 @@ test('Shazam uses the requested location button card with MP3 and MP4 command ID
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0], chat);
     assert.equal(calls[0][1].title, 'New Cody • Online');
-    assert.equal(calls[0][1].subtitle, 'Type npm i plogme@2.2.5');
+    assert.equal(calls[0][1].subtitle, 'Song identification and downloads');
     assert.equal(calls[0][1].text, command.helpers.buildCardText(song, video));
     assert.match(calls[0][1].text, /Title:\* Test song/);
     assert.equal(calls[0][1].thumbnail, thumbnail);
@@ -66,7 +66,7 @@ test('Shazam button actions use social-dl in audio-only MP3 and video MP4 modes'
     const calls = [];
     const sent = [];
     const message = makeMessage('shazam-download');
-    const key = command.helpers.sessionKey(message);
+    const key = await command.helpers.sessionKey(undefined, message);
     command.activeSessions.set(key, {
         title: 'Test song',
         videoUrl: 'https://www.youtube.com/watch?v=abc123',

@@ -51,6 +51,8 @@ test('new platform command URL parsers recognize their provider links', () => {
     assert.equal(audiomack.findUrl('https://audiomack.com/user/song/test'), 'https://audiomack.com/user/song/test');
     assert.equal(snapchat.name, 'snapchat');
     assert.equal(snapchat.findUrl('download https://www.snapchat.com/spotlight/abc123?share_id=x.'), 'https://www.snapchat.com/spotlight/abc123?share_id=x');
+    const capcut = require('../src/Commands/Downloader/Capcut');
+    assert.equal(capcut.findUrl('https://www.capcut.com/tv2/ZSGGSQqYV/'), 'https://www.capcut.com/tv2/ZSGGSQqYV/');
 });
 
 test('Snapchat downloader resolves through social-dl and delegates delivery to the shared sender', async () => {
@@ -295,11 +297,11 @@ test('TikTok downloader sends a multi-image result through the shared carousel s
     } finally { restore(); carouselMessage.sendImageCarousel = originalCarousel; }
 });
 
-test('CapCut, X, and the alternate Facebook downloader delegate photo results to the shared media sender', async () => {
+test('CapCut tv2, X, and the Facebook share carousel delegate photo results to the shared media sender', async () => {
     const commands = [
-        ['../src/Commands/Downloader/Capcut', 'downloadUniversal', 'https://www.capcut.com/t/abc', '⬇️ *CapCut Downloader*'],
+        ['../src/Commands/Downloader/Capcut', 'downloadUniversal', 'https://www.capcut.com/tv2/ZSGGSQqYV/', '⬇️ *CapCut Downloader*'],
         ['../src/Commands/Downloader/X', 'downloadUniversal', 'https://x.com/user/status/123', '⬇️ *X/Twitter Downloader*'],
-        ['../src/Commands/Downloader/FB streaming', 'downloadFacebook', 'https://www.facebook.com/reel/123', '📘 *Facebook Downloader*']
+        ['../src/Commands/Downloader/FB streaming', 'downloadFacebook', 'https://www.facebook.com/share/19K3iUgUis/', '📘 *Facebook Downloader*']
     ];
     const images = [{ buffer: Buffer.from('photo-one'), mimetype: 'image/jpeg' }, { buffer: Buffer.from('photo-two'), mimetype: 'image/png' }];
     for (const [file, downloadMethod, url, caption] of commands) {
