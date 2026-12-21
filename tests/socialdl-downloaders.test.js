@@ -10,6 +10,11 @@ const youtube = require('../src/Commands/Downloader/ytd');
 const youtubeStream = require('../src/Commands/Downloader/Stream YouTube');
 const youtubeAudio = require('../src/Commands/Downloader/Yturl');
 
+test('media download errors keep provider details out of public messages', () => {
+    const error = socialDl.safeDownloadError(new Error('upstream provider returned 502 for https://example.test/private-token'));
+    assert.equal(error.message, 'media download failed (provider 1)');
+});
+
 test('universal parser reads Facebook fb_bos audio/video entries', () => {
     const data = {
         platform: 'Facebook',

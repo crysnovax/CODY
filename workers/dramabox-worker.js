@@ -1,7 +1,6 @@
 'use strict';
 
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { mkdir, rm, stat } = require('node:fs/promises');
@@ -62,9 +61,10 @@ async function download(body, res) {
     const socialDl = await import('social-dl');
     if (typeof socialDl.dramafrenSave !== 'function') throw new Error('Installed social-dl lacks DramaBox share-link support.');
 
-    const tempDir = path.join(os.tmpdir(), 'cody-dramabox-worker');
-    const output = path.join(tempDir, `${randomUUID()}.mp4`);
-    await mkdir(tempDir, { recursive: true });
+    const tempRoot = path.join(process.cwd(), 'temp');
+    const jobDir = path.join(tempRoot, 'dramabox-worker', randomUUID());
+    const output = path.join(jobDir, 'output.mp4');
+    await mkdir(jobDir, { recursive: true });
     try {
         await socialDl.dramafrenSave(body.url, output, quality, { lan });
         const info = await stat(output);
@@ -84,7 +84,11 @@ async function download(body, res) {
             stream.pipe(res);
         });
     } finally {
-        await rm(output, { force: true }).catch(() => {});
+        const root = path.resolve(tempRoot);
+        const resolvedJobDir = path.resolve(jobDir);
+        if (resolvedJobDir !== root && resolvedJobDir.startsWith(`${root}${path.sep}`)) {
+            await rm(resolvedJobDir, { recursive: true, force: true }).catch(() => {});
+        }
     }
 }
 

@@ -6,7 +6,7 @@ const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { spawn } = require('node:child_process');
 const ffmpegPath = require('ffmpeg-static');
 
-const TEMP_DIR = path.join(process.cwd(), 'cache', 'temp', 'dramabox-personal');
+const TEMP_ROOT = path.join(process.cwd(), 'temp');
 const MAX_INPUT_BYTES = 100 * 1024 * 1024;
 const PROCESS_TIMEOUT_MS = 180_000;
 const FADE_SECONDS = 0.2;
@@ -186,13 +186,13 @@ async function processDramaBoxPersonalVideo(media, { watermark = true } = {}) {
     if (media.buffer.length > MAX_INPUT_BYTES) throw new Error('VIDEO_TOO_LARGE_TO_PROCESS');
     const executable = getFfmpegPath();
 
-    await mkdir(TEMP_DIR, { recursive: true });
-    const base = `dramabox-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const inputPath = path.join(TEMP_DIR, `${base}-input.mp4`);
-    const outputPath = path.join(TEMP_DIR, `${base}-output.mp4`);
-    const watermarkPath = path.join(TEMP_DIR, `${base}-watermark.png`);
-    const floralPath = path.join(TEMP_DIR, `${base}-floral.png`);
-    const climaxPath = path.join(TEMP_DIR, `${base}-climax.wav`);
+    const jobDir = path.join(TEMP_ROOT, 'dramabox-personal', `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(jobDir, { recursive: true });
+    const inputPath = path.join(jobDir, 'input.mp4');
+    const outputPath = path.join(jobDir, 'output.mp4');
+    const watermarkPath = path.join(jobDir, 'watermark.png');
+    const floralPath = path.join(jobDir, 'floral.png');
+    const climaxPath = path.join(jobDir, 'climax.wav');
 
     try {
         await writeFile(inputPath, media.buffer, { mode: 0o600 });
@@ -269,13 +269,11 @@ async function processDramaBoxPersonalVideo(media, { watermark = true } = {}) {
             mediaType: 'video'
         };
     } finally {
-        await Promise.all([
-            rm(inputPath, { force: true }).catch(() => {}),
-            rm(outputPath, { force: true }).catch(() => {}),
-            rm(watermarkPath, { force: true }).catch(() => {}),
-            rm(floralPath, { force: true }).catch(() => {}),
-            rm(climaxPath, { force: true }).catch(() => {})
-        ]);
+        const root = path.resolve(TEMP_ROOT);
+        const resolvedJobDir = path.resolve(jobDir);
+        if (resolvedJobDir !== root && resolvedJobDir.startsWith(`${root}${path.sep}`)) {
+            await rm(resolvedJobDir, { recursive: true, force: true }).catch(() => {});
+        }
     }
 }
 

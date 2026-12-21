@@ -1,14 +1,27 @@
 'use strict';
 
 const path = require('node:path');
-const { mkdir, readFile, stat, unlink, writeFile } = require('node:fs/promises');
+const { mkdir, readFile, stat, rm, writeFile } = require('node:fs/promises');
 const { fromBuffer } = require('file-type');
 const carouselMessage = require('./socialDlCarousel');
 
 let socialDlPromise;
 const MAX_GALLERY_IMAGES = 10;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-const TEMP_DIR = path.join(process.cwd(), 'cache', 'temp', 'social-dl');
+const TEMP_ROOT = path.join(process.cwd(), 'temp');
+
+async function createJobDir() {
+    const jobDir = path.join(TEMP_ROOT, 'social-dl', `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(jobDir, { recursive: true });
+    return jobDir;
+}
+
+async function cleanupJobDir(jobDir) {
+    const root = path.resolve(TEMP_ROOT);
+    const resolved = path.resolve(jobDir);
+    if (resolved === root || !resolved.startsWith(`${root}${path.sep}`)) return;
+    await rm(resolved, { recursive: true, force: true }).catch(() => {});
+}
 
 function loadSocialDl() {
     if (!socialDlPromise) socialDlPromise = import('social-dl');
@@ -17,7 +30,13 @@ function loadSocialDl() {
 
 function safeDownloadError(error) {
     const code = error?.code && /^[A-Z0-9_]+$/.test(error.code) ? error.code : 'PROVIDER_FAILURE';
-    return new Error(`social-dl download failed (${code})`);
+    const detail = String(error?.message || error || '')
+        .replace(/https?:\/\/\S+/gi, '[url]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 240);
+    console.warn(`[MEDIA DOWNLOAD PROVIDER ${code}]${detail ? ` ${detail}` : ''}`);
+    return new Error('media download failed (provider 1)');
 }
 
 function isExpectedMediaType(detected, expectedType = {}, responseContentType) {
@@ -31,8 +50,8 @@ function isExpectedMediaType(detected, expectedType = {}, responseContentType) {
 }
 
 async function saveToBuffer(save, expectedType) {
-    await mkdir(TEMP_DIR, { recursive: true });
-    const file = path.join(TEMP_DIR, `download-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.${expectedType.extension}`);
+    const jobDir = await createJobDir();
+    const file = path.join(jobDir, `download.${expectedType.extension}`);
     try {
         const saveMetadata = await save(file);
         const fileInfo = await stat(file);
@@ -45,7 +64,7 @@ async function saveToBuffer(save, expectedType) {
         if (error?.message === 'EMPTY_DOWNLOAD' || error?.message === 'MEDIA_TYPE_MISMATCH') throw error;
         throw safeDownloadError(error);
     } finally {
-        await unlink(file).catch(() => {});
+        await cleanupJobDir(jobDir);
     }
 }
 
