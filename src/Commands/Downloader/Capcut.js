@@ -22,7 +22,6 @@ module.exports = {
         }
         if (!url) return reply('𓄄 *Provide a valid CapCut URL!*\n\nUsage: `.capcut https://...`');
 
-        await reply('_*✪ Downloading CapCut media...*_');
         try {
             const media = await downloadUniversal(url);
             await sendDownloadedMedia(sock, m, media, '⬇️ *CapCut Downloader*');

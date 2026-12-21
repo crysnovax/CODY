@@ -22,7 +22,6 @@ module.exports = {
         }
         if (!url) return reply('𓄄 *Provide a valid X/Twitter URL!*\n\nUsage: `.x https://...`');
 
-        await reply('_*✪ Downloading X/Twitter media...*_');
         try {
             const media = await downloadUniversal(url);
             await sendDownloadedMedia(sock, m, media, '⬇️ *X/Twitter Downloader*');

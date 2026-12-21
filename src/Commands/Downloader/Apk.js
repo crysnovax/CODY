@@ -97,7 +97,6 @@ module.exports = {
 
             await reply(
                 `✓ *${appName}*${found.version ? ` v${found.version}` : ''}\n` +
-                `✦ Downloading APK...\n` +
                 (found.size ? `𖣘 Size: ${(found.size / 1048576).toFixed(1)} MB\n` : '') +
                 `⏳ _This can take up to 2 minutes_`
             );

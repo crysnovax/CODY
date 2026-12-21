@@ -22,7 +22,6 @@ module.exports = {
         }
         if (!url) return reply('𓄄 *Provide a valid Pinterest URL!*\n\nUsage: `.pinterest https://...`');
 
-        await reply('_*✪ Downloading Pinterest media...*_');
         try {
             const media = await downloadUniversal(url);
             const result = await sendDownloadedMedia(sock, m, media, '⬇️ *Pinterest Downloader*');

@@ -136,7 +136,7 @@ test('Threads, RedNote, and Pinterest route multi-image posts through the shared
             assert.deepEqual(call.images, images);
             assert.equal(call.query, `${provider} post`);
             assert.equal(sent.some(([, payload]) => payload.image), false);
-            assert.deepEqual(replies, provider === 'pinterest' ? ['_*✪ Downloading Pinterest media...*_'] : []);
+            assert.deepEqual(replies, []);
         } finally { restore(); }
     }
     } finally {
@@ -247,7 +247,7 @@ test('YouTube URL downloader delegates MP4 delivery to the shared sender', async
         assert.equal(deliveries[0][1], message);
         assert.deepEqual(deliveries[0][2], { ...media, platform: 'youtube', originalUrl: url });
         assert.equal(deliveries[0][3], '🎬 *YouTube Downloader*');
-        assert.deepEqual(replies, ['✪ _*Downloading YouTube video...*_']);
+        assert.deepEqual(replies, []);
     } finally {
         socialDl.downloadYouTube = originalDownload;
         socialDl.sendDownloadedMedia = originalSender;

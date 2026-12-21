@@ -22,7 +22,6 @@ module.exports = {
         }
         if (!url) return reply('𓄄 *Provide a valid Instagram URL!*\n\nUsage: `.ig https://instagram.com/reel/...`');
 
-        await reply('_*✪ Downloading Instagram media...*_');
         try {
             const media = await downloadInstagram(url);
             await sendDownloadedMedia(sock, m, media, '📸 *Instagram Downloader*');

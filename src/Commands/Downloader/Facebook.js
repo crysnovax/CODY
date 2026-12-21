@@ -22,7 +22,6 @@ module.exports = {
         }
         if (!url) return reply('𓄄 *Provide a valid Facebook URL!*\n\nUsage: `.fb https://facebook.com/...`');
 
-        await reply('_*✪ Downloading Facebook media...*_');
         try {
             const media = await downloadFacebook(url);
             await sendDownloadedMedia(sock, m, media, '📘 *Facebook Downloader*');
