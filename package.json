@@ -35,7 +35,6 @@
     "archiver": "^7.0.1",
     "axios": "^1.13.5",
     "canvas": "npm:@napi-rs/canvas@^1.0.2",
-    "cdloger": "^0.2.2",
     "chalk": "^4.1.2",
     "cheerio": "^1.2.0",
     "crypto-js": "latest",
@@ -72,19 +71,22 @@
     "qrcode": "^1.5.4",
     "ruhend-scraper": "^9.0.5",
     "sharp": "^0.35.3",
-    "social-dl": "2.4.8",
     "socket.io": "^4.7.5",
     "staticmaps": "^1.13.1",
     "terser": "^5.46.1",
     "tesseract.js": "^7.0.0",
     "uuid": "^13.0.0",
+    "youtubei.js": "^16.0.1",
+    "yt-search": "^2.13.1",
+    "ytdl-core": "^4.11.5"
+  },
+  "_temporarilyDisabledDependencies": {
+    "cdloger": "^0.2.2",
     "voip-core": "^0.1.0-beta.0",
     "voip-plogme": "^0.1.0-beta.0",
     "voip-tinyasr": "^0.1.0-beta.0",
     "voip-tts": "^0.1.0-beta.0",
-    "youtubei.js": "^16.0.1",
-    "yt-search": "^2.13.1",
-    "ytdl-core": "^4.11.5"
+    "social-dl": "2.4.8"
   },
   "devDependencies": {
     "nodemon": "^3.1.7"
