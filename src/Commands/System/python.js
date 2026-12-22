@@ -40,7 +40,7 @@ module.exports = {
                 '│\n' +
                 '│ *sock methods:*\n' +
                 '│ • sock.sendMessage(chat, payload)\n' +
-                '│ • sock.sendPlogmeMessage(chat, payload)\n' +
+                '│ • sock.sendGitplogResponse(chat, payload)\n' +
                 '│ • sock.sendRichAIResponse(chat, payload)\n' +
                 '│ • sock.sendNewRichMedia(chat, payload)\n' +
                 '│\n' +

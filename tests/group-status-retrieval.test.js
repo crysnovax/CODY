@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 const originalLoad = Module._load;
 Module._load = function patchedLoad(request, parent, isMain) {
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return { downloadContentFromMessage: async function* () { yield Buffer.from('group-status-media'); } };
     }
     return originalLoad.call(this, request, parent, isMain);

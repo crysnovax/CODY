@@ -146,7 +146,7 @@ module.exports = {
             }
 
             if (mediaKey) {
-                const { downloadContentFromMessage } = require('plogme');
+                const { downloadContentFromMessage } = require('gitplog');
                 const mediaMsg = message[mediaKey];
                 const stream = await downloadContentFromMessage(mediaMsg, MEDIA_TYPES[mediaKey]);
                 const chunks = [];

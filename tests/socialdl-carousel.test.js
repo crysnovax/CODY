@@ -38,7 +38,7 @@ test('shared carousel helper preserves pintsearch format and sends via relayMess
     };
     const originalLoad = Module._load;
     Module._load = function (request, parent, isMain) {
-        if (request === 'plogme') return fakePlogme;
+        if (request === 'gitplog') return fakePlogme;
         return originalLoad.call(this, request, parent, isMain);
     };
 

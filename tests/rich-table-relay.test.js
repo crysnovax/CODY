@@ -12,8 +12,8 @@ function createSocket() {
             calls.push({ type: 'sendMessage', args });
             return 'ordinary-result';
         },
-        sendPlogmeMessage: async (...args) => {
-            calls.push({ type: 'sendPlogmeMessage', args });
+        sendGitplogResponse: async (...args) => {
+            calls.push({ type: 'sendGitplogResponse', args });
             return 'rich-result';
         },
     };
@@ -37,7 +37,7 @@ test('legacy CODY table messages go through plogme rich relay with edit enabled'
 
     assert.equal(result, 'rich-result');
     assert.equal(sock.calls.length, 1);
-    assert.equal(sock.calls[0].type, 'sendPlogmeMessage');
+    assert.equal(sock.calls[0].type, 'sendGitplogResponse');
     assert.deepEqual(sock.calls[0].args, [
         '123@g.us',
         content,
@@ -65,7 +65,7 @@ test('adapter installation is idempotent', () => {
     assert.equal(sock.sendMessage, wrappedSendMessage);
 });
 
-test('older sockets without sendPlogmeMessage safely retain their original behavior', async () => {
+test('older sockets without sendGitplogResponse safely retain their original behavior', async () => {
     const sock = {
         sendMessage: async () => 'legacy-result',
     };

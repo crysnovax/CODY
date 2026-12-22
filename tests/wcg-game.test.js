@@ -51,7 +51,7 @@ test('solo bot answers with an unused linked dictionary word and detects a playe
 test('solo command starts a personal session, responds with bot continuation, and handles no-option win', async () => {
   clear();
   const calls = [];
-  const sock = { sendPlogmeMessage: async (...args) => { calls.push(args); return 'ok'; } };
+  const sock = { sendGitplogResponse: async (...args) => { calls.push(args); return 'ok'; } };
   const m = message();
   await wcg.execute(sock, m, { args: ['solo'] });
   const key = wcg.sessionKey('solo', m.chat, player);
@@ -79,7 +79,7 @@ test('solo command starts a personal session, responds with bot continuation, an
 test('group start is group-only, join is deduplicated, and turns rotate only after valid words', async () => {
   clear();
   const sent = [];
-  const sock = { sendPlogmeMessage: async (...args) => { sent.push(args); } };
+  const sock = { sendGitplogResponse: async (...args) => { sent.push(args); } };
   const direct = message('dm@s.whatsapp.net');
   await wcg.execute(sock, direct, { args: ['group'] });
   assert.match(sent.at(-1)[1].text, /only start inside a WhatsApp group/);
@@ -110,7 +110,7 @@ test('group start is group-only, join is deduplicated, and turns rotate only aft
 test('group match ends with a winner when no unused word can continue the chain', async () => {
   clear();
   const sent = [];
-  const sock = { sendPlogmeMessage: async (...args) => sent.push(args) };
+  const sock = { sendGitplogResponse: async (...args) => sent.push(args) };
   const chat = '120363002@g.us';
   const first = message(chat, player);
   await wcg.execute(sock, first, { args: ['group'] });
@@ -130,7 +130,7 @@ test('group match ends with a winner when no unused word can continue the chain'
 test('session start never replaces an existing match; status and guarded forfeit work', async () => {
   clear();
   const calls = [];
-  const sock = { sendPlogmeMessage: async (...args) => calls.push(args) };
+  const sock = { sendGitplogResponse: async (...args) => calls.push(args) };
   const chat = '120363001@g.us';
   const m = message(chat, player);
   await wcg.execute(sock, m, { args: ['group'] });
@@ -150,7 +150,7 @@ test('session start never replaces an existing match; status and guarded forfeit
 test('PLOGME dispatch uses requested rich-response signature; missing sender safely falls back', async () => {
   const richCalls = [];
   const m = message();
-  await wcg.sendWcgMessage({ sendPlogmeMessage: async (...args) => richCalls.push(args) }, m, 'hello');
+  await wcg.sendWcgMessage({ sendGitplogResponse: async (...args) => richCalls.push(args) }, m, 'hello');
   assert.equal(richCalls.length, 1);
   assert.equal(richCalls[0][0], m.chat);
   assert.deepEqual(richCalls[0][1], { text: 'hello' });

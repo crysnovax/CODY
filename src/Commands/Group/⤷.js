@@ -1,7 +1,7 @@
 const sharp = require('sharp');
 const fs = require('fs');
 const path = require('path');
-const { prepareWAMessageMedia, generateWAMessageContent, generateMessageIDV2, buildLinkPreview } = require('plogme');
+const { prepareWAMessageMedia, generateWAMessageContent, generateMessageIDV2, buildLinkPreview } = require('gitplog');
 
 const normalizeJid = (jid = '') => String(jid || '').replace(/:\d+@/, '@');
 // These groups intentionally require an admin to post group status.

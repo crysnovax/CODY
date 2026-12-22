@@ -7,7 +7,7 @@ const catalog = require('../src/Commands/Business WhatsApp/catalog.js');
 test('catalog sends image-backed horizontal carousel cards with supported buttons', async () => {
     const calls = [];
     const sock = {
-        sendPlogmeMessage: async (...args) => {
+        sendGitplogResponse: async (...args) => {
             calls.push(args);
             return { key: { id: 'catalog-1' } };
         },
@@ -56,7 +56,7 @@ test('catalog here retries a phone lookup with its mapped LID', async () => {
                 ? { products: [{ id: 'lid-product', name: 'Mapped item', imageUrls: { original: 'https://cdn.example/item.jpg' } }] }
                 : { products: [] };
         },
-        sendPlogmeMessage: async (...args) => {
+        sendGitplogResponse: async (...args) => {
             sent.push(args);
             return { key: { id: `catalog-${sent.length}` } };
         },

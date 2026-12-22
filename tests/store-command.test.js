@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { makeInMemoryStore } = require('plogme');
+const { makeInMemoryStore } = require('gitplog');
 const command = require('../src/Commands/Owner/store');
 const { bindMessageCache } = require('../src/Plugin/messageCache');
 

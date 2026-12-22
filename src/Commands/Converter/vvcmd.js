@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { downloadContentFromMessage, downloadMediaMessage } = require('plogme')
+const { downloadContentFromMessage, downloadMediaMessage } = require('gitplog')
 
 const DB_PATH = path.join(process.cwd(), 'database', 'vvcmd.json')
 

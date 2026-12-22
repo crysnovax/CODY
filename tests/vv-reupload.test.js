@@ -9,7 +9,7 @@ let officialDownloads = 0;
 let reuploadRequests = 0;
 
 Module._load = function patchedLoad(request, parent, isMain) {
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return {
             downloadContentFromMessage: async function* () { yield Buffer.from('direct-path-fallback'); },
             downloadMediaMessage: async (envelope, type, options, context) => {

@@ -2,7 +2,7 @@
 
 // Temporary, owner-only diagnostics for a disposable test chat.
 // This intentionally uses only the normal plogme send/edit/revoke APIs.
-const { proto } = require('plogme');
+const { proto } = require('gitplog');
 
 const targets = new Map();
 const pendingCapture = new Map();

@@ -6,7 +6,7 @@ const {
     proto,
     getContentType,
     areJidsSameUser
-} = require("plogme")
+} = require("gitplog")
 
 const { unwrap: unwrapViewOnceContainer } = require('../src/Plugin/viewOnce');
 const { recoverMessageByKey } = require('../src/Plugin/messageRecovery');

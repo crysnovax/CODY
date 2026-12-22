@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 const { getBotDateParts } = require('../../Utils/timezone');
 
 const DB = process.env.CODY_ANTIDELETE_DB || path.join(__dirname, '../../database/antidelete.json');

@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const patcher = require('../scripts/patch-plogme.cjs');
 
-const plogmeRoot = path.join(__dirname, '..', 'node_modules', 'plogme');
+const plogmeRoot = path.join(__dirname, '..', 'node_modules', 'gitplog');
 const hasPlogme = fs.existsSync(plogmeRoot);
 
 test('every plogme patch is recognised and already applied after install', { skip: !hasPlogme }, () => {
@@ -33,7 +33,7 @@ test('rich message helpers use the shared relay/edit path', { skip: !hasPlogme }
 });
 
 test('rich responses build a code block when no language is given', { skip: !hasPlogme }, async () => {
-  const { prepareRichResponseMessage } = await import('plogme/lib/Utils/rich-message-utils.js');
+  const { prepareRichResponseMessage } = await import('gitplog/lib/Utils/rich-message-utils.js');
   const message = prepareRichResponseMessage({ headerText: 'CODY', code: 'const a = 1;' });
   const encoded = JSON.stringify(message);
   assert.ok(encoded.includes('codeLanguage'));

@@ -9,7 +9,7 @@ const Module = require('node:module');
 
 const originalLoad = Module._load;
 Module._load = function patchedLoad(request, parent, isMain) {
-  if (request === 'plogme') {
+  if (request === 'gitplog') {
     return {
       downloadContentFromMessage: async function* () { yield Buffer.from('view-once-bytes'); },
       downloadMediaMessage: async () => Buffer.from('downloaded-view-once-bytes'),

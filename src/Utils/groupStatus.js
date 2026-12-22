@@ -1,6 +1,6 @@
 'use strict';
 
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 
 const PRIVATE_AUDIENCE = Object.freeze({ name: 'Cody AI', emoji: '🔥' });
 const MEDIA_TYPES = {

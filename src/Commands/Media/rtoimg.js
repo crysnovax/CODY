@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 
 module.exports = {
     name: 'rtoimg',

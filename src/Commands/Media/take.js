@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 // Pure-JS exif writer (node-webpmux). Avoids wa-sticker-formatter -> sharp,
 // which crashes on hosts without a prebuilt sharp binary.
 const { addExif } = require('../../../library/exif');

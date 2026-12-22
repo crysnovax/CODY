@@ -29,8 +29,8 @@ function createSocket() {
             calls.push({ type: 'sendMessage', args });
             return 'ordinary-result';
         },
-        sendPlogmeMessage: async (...args) => {
-            calls.push({ type: 'sendPlogmeMessage', args });
+        sendGitplogResponse: async (...args) => {
+            calls.push({ type: 'sendGitplogResponse', args });
             return createRichMessage();
         },
         relayMessage: async (...args) => {
@@ -64,7 +64,7 @@ test('legacy table adapter sends original through Plogme with replay disabled, t
     const result = await sock.sendMessage('123@g.us', content, options);
 
     assert.equal(result.key.id, 'original-id');
-    const originalCall = sock.calls.find(call => call.type === 'sendPlogmeMessage');
+    const originalCall = sock.calls.find(call => call.type === 'sendGitplogResponse');
     assert.ok(originalCall);
     assert.deepEqual(originalCall.args, [
         '123@g.us',
@@ -137,17 +137,17 @@ test('ordinary sends and sendRichAIResponse are not replayed or wrapped', async 
 
 test('ordinary Plogme output is not edited unless it contains a rich envelope', async () => {
     const sock = createSocket();
-    sock.sendPlogmeMessage = async (...args) => {
-        sock.calls.push({ type: 'sendPlogmeMessage', args });
+    sock.sendGitplogResponse = async (...args) => {
+        sock.calls.push({ type: 'sendGitplogResponse', args });
         return { key: { id: 'plain-id' }, message: { conversation: 'plain text' } };
     };
     installCodyRichEditRelay(sock);
 
-    const result = await sock.sendPlogmeMessage('123@g.us', { text: 'plain text' }, undefined, {});
+    const result = await sock.sendGitplogResponse('123@g.us', { text: 'plain text' }, undefined, {});
 
     assert.equal(result.key.id, 'plain-id');
     assert.equal(getReplayCall(sock), undefined);
-    assert.deepEqual(sock.calls.find(call => call.type === 'sendPlogmeMessage').args[3], {
+    assert.deepEqual(sock.calls.find(call => call.type === 'sendGitplogResponse').args[3], {
         renderRichResponse: false,
         edited: false,
     });
@@ -156,14 +156,14 @@ test('ordinary Plogme output is not edited unless it contains a rich envelope', 
 test('nested rich sender aliases produce one replay rather than duplicate edits', async () => {
     const sock = createSocket();
     sock.sendUnifiedThemedMessage = async (jid, content, quoted, options) =>
-        sock.sendPlogmeMessage(jid, content, quoted, options);
+        sock.sendGitplogResponse(jid, content, quoted, options);
     installCodyRichEditRelay(sock);
 
     const result = await sock.sendUnifiedThemedMessage('123@g.us', { title: 'Report' }, undefined, {});
 
     assert.equal(result.key.id, 'original-id');
     assert.equal(sock.calls.filter(call => call.type === 'relayMessage').length, 1);
-    assert.equal(sock.calls.find(call => call.type === 'sendPlogmeMessage').args[3].renderRichResponse, false);
+    assert.equal(sock.calls.find(call => call.type === 'sendGitplogResponse').args[3].renderRichResponse, false);
 });
 
 test('rich sender results with messageId but no key still receive a type-14 edit', async () => {

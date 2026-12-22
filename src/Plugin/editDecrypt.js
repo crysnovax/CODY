@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { proto, jidNormalizedUser } = require('plogme');
+const { proto, jidNormalizedUser } = require('gitplog');
 
 const EDIT_TYPE = proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT;
 const EDIT_INFO = Buffer.from('Message Edit');

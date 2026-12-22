@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.join(__dirname, '..', 'node_modules', 'plogme');
+const root = path.join(__dirname, '..', 'node_modules', 'gitplog');
 
 const patches = [
   {

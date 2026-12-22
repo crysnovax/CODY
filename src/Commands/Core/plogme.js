@@ -1392,7 +1392,7 @@ async function downloadAudioTarget(target) {
     }
     const audio = getAudioPayload(target);
     if (!audio) throw new Error('Audio message payload is unavailable.');
-    const { downloadContentFromMessage } = require('plogme');
+    const { downloadContentFromMessage } = require('gitplog');
     const stream = await downloadContentFromMessage(audio, 'audio');
     const chunks = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
@@ -1443,7 +1443,7 @@ async function downloadImageTarget(target) {
     }
     const image = getImagePayload(target);
     if (!image) throw new Error('Image message payload is unavailable.');
-    const { downloadContentFromMessage } = require('plogme');
+    const { downloadContentFromMessage } = require('gitplog');
     const stream = await downloadContentFromMessage(image, 'image');
     const chunks = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));

@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { generateWAMessageFromContent } = require('plogme');
+const { generateWAMessageFromContent } = require('gitplog');
 
 /**
  * Sends an HTML payload through the FOAHtmlPrimitiveDemoDONOTUSE rich-response

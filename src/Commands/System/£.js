@@ -89,7 +89,7 @@ class _CodySock:
     def sendMessage(self, chat, payload, options=None):
         send_message(chat, payload)
 
-    def sendPlogmeMessage(self, chat, payload, quoted=None, options=None):
+    def sendGitplogResponse(self, chat, payload, quoted=None, options=None):
         send_plogme(chat, payload, options)
 
     def sendRichAIResponse(self, chat, payload, quoted=None, options=None):
@@ -131,8 +131,8 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
                             const options = action.options && typeof action.options === 'object' && !Array.isArray(action.options)
                                 ? action.options
                                 : {};
-                            if (action.action === 'send_plogme' && typeof sock.sendPlogmeMessage === 'function') {
-                                await sock.sendPlogmeMessage(action.chat, action.payload, m, { ...options, edited: true });
+                            if (action.action === 'send_plogme' && typeof sock.sendGitplogResponse === 'function') {
+                                await sock.sendGitplogResponse(action.chat, action.payload, m, { ...options, edited: true });
                                 actionCount++;
                             } else if (action.action === 'send_rich_ai' && typeof sock.sendRichAIResponse === 'function') {
                                 const { edited: _edited, ...richAIOptions } = options;
@@ -184,7 +184,7 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
         let didSend = false;
         let lastSent = null;
         const originals = {};
-        const methodsToTrack = ['sendMessage','sendPlogmeMessage','sendRichAIResponse','sendNewRichMedia','sendAlbumMessage'];
+        const methodsToTrack = ['sendMessage','sendGitplogResponse','sendRichAIResponse','sendNewRichMedia','sendAlbumMessage'];
         for (const k of methodsToTrack) {
             if (typeof sock[k] === 'function') {
                 originals[k] = sock[k].bind(sock);

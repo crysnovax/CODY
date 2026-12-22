@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { proto } = require('plogme');
+const { proto } = require('gitplog');
 const { decryptSecretEdit } = require('../src/Plugin/editDecrypt');
 
 test('decrypts a targeted SecretEncryptedMessage edit and marks it as an edit', async () => {

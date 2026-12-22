@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { downloadContentFromMessage, downloadMediaMessage } = require('plogme');
+const { downloadContentFromMessage, downloadMediaMessage } = require('gitplog');
 const { resolvePhoneJidWithMetadata } = require('../../Plugin/identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapShared, findMedia: findSharedMedia } = require('../../Plugin/viewOnce');

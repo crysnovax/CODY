@@ -6,7 +6,7 @@ const {
     generateWAMessageFromContent,
     proto,
     prepareWAMessageMedia
-} = require('plogme');
+} = require('gitplog');
 
 const FETCH_DELAY_MS = 500;
 const MAX_RESULTS = 10;

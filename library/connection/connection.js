@@ -7,7 +7,7 @@ const {
     default: makeWASocket,
     Browsers,
     DisconnectReason
-} = require('plogme');
+} = require('gitplog');
 const { Boom } = require('@hapi/boom');
 const pino = require('pino');
 const fs = require('fs-extra');
@@ -27,7 +27,7 @@ async function getAuthState() {
     // Baileys 2.7.5 keeps the auth helper in its Utils entrypoint. Import it
     // directly so startup works even when a CommonJS require namespace omits
     // star-re-exported ESM utilities.
-    const { useMultiFileAuthState } = await import('plogme/lib/Utils/use-multi-file-auth-state.js');
+    const { useMultiFileAuthState } = await import('gitplog/lib/Utils/use-multi-file-auth-state.js');
     return await useMultiFileAuthState(SESSION_PATH);
 }
 

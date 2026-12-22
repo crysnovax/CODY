@@ -41,12 +41,12 @@ function installRichTableRelay(sock) {
     }
 
     const sendMessage = sock.sendMessage.bind(sock);
-    const sendPlogmeMessage = typeof sock.sendPlogmeMessage === 'function'
-        ? sock.sendPlogmeMessage.bind(sock)
+    const sendGitplogResponse = typeof sock.sendGitplogResponse === 'function'
+        ? sock.sendGitplogResponse.bind(sock)
         : null;
 
     sock.sendMessage = async (jid, content, options = {}) => {
-        const isLegacyRichTable = sendPlogmeMessage
+        const isLegacyRichTable = sendGitplogResponse
             && !Array.isArray(jid)
             && content
             && typeof content === 'object'
@@ -66,7 +66,7 @@ function installRichTableRelay(sock) {
         }
 
         const sendOptions = options && typeof options === 'object' ? options : {};
-        return sendPlogmeMessage(jid, content, sendOptions.quoted, {
+        return sendGitplogResponse(jid, content, sendOptions.quoted, {
             ...sendOptions,
             renderRichResponse: true,
             edited: true,

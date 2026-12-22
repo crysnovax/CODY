@@ -6,8 +6,8 @@ const CODY_RICH_EDIT_INSTALLED = Symbol.for('cody.customRichEditRelayInstalled')
 // sendRichAIResponse is deliberately omitted: CODY keeps its existing RichAI
 // table/list renderer, which does not need the download-placeholder workaround.
 const RICH_SENDER_OPTIONS_INDEX = new Map([
-    ['sendPlogmeMessage', 3],
-    ['sendPlogme', 3],
+    ['sendGitplogResponse', 3],
+    ['sendGitplog', 3],
     ['sendUnifiedThemedMessage', 3],
     ['sendRichMedia', 3],
     ['sendNewRichMedia', 3],
@@ -76,7 +76,7 @@ async function generateCodyEditMessageId(sock, jid) {
         return sock.generateMessageIDV2(userJid);
     }
 
-    plogmeImport ||= import('plogme');
+    plogmeImport ||= import('gitplog');
     const plogme = await plogmeImport;
     const generateMessageIDV2 = plogme.generateMessageIDV2 || plogme.default?.generateMessageIDV2;
     if (typeof generateMessageIDV2 !== 'function') {

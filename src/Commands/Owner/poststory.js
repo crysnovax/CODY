@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 const { normalizeJid } = require('../../Plugin/identityUtils');
 
 function contactValues(contacts) {

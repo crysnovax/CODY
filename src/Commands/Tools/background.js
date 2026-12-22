@@ -25,7 +25,7 @@ module.exports = {
             }
             const url = await getWallpaperUrl(m, resolved.args, uploadWallpaper);
             if (!url) return reply('Send an image URL or reply to an image with .chatbackground. Optional: dim=0 to dim the wallpaper.');
-            const wallpaperSetter = setGroupWallpaper || (await import('plogme')).setGroupWallpaper;
+            const wallpaperSetter = setGroupWallpaper || (await import('gitplog')).setGroupWallpaper;
             if (typeof wallpaperSetter !== 'function') throw new Error('This Plogme version does not expose setGroupWallpaper.');
             await wallpaperSetter(sock, resolved.target, url, { dimLevel: parseDimLevel(resolved.args) });
             return reply(`Chat wallpaper updated${resolved.target !== m.chat ? ` for ${resolved.target}` : ''}.`);

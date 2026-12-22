@@ -8,7 +8,7 @@ Module._load = function (request, parent, isMain) {
     if (request === 'sharp') {
         return input => ({ resize: () => ({ jpeg: () => ({ toBuffer: async () => input }) }) });
     }
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return {
             generateMessageIDV2: () => 'generated-status-id',
             prepareWAMessageMedia: async () => ({}),

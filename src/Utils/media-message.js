@@ -202,7 +202,7 @@ async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(t
     // plogme exposes the same transport helpers used by the view-once command.
     let plogme;
     try {
-        plogme = require('plogme');
+        plogme = require('gitplog');
     } catch {}
 
     if (typeof plogme?.downloadMediaMessage === 'function' && envelope) {

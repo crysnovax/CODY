@@ -16,7 +16,7 @@ process.chdir(temporaryDirectory);
 process.env.OWNER_NUMBER = '15550000000';
 process.env.CODY_ANTIDELETE_DB = path.join(temporaryDirectory, 'database', 'antidelete.json');
 Module._load = function(request, parent, isMain) {
-    if (request === 'plogme') return { downloadContentFromMessage: async () => ({ async *[Symbol.asyncIterator]() {} }) };
+    if (request === 'gitplog') return { downloadContentFromMessage: async () => ({ async *[Symbol.asyncIterator]() {} }) };
     return originalLoad.call(this, request, parent, isMain);
 };
 const statusCommand = require(path.join(repoRoot, 'src/Commands/Tools/antideletestatus.js'));

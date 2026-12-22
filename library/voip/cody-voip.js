@@ -105,7 +105,7 @@ async function startForSocket(sock) {
 
     try {
         const [{ VoipClient }, { PlogmeTransport }] = await Promise.all([
-            import('plogme'),
+            import('gitplog'),
             import('voip-plogme')
         ]);
         const client = new VoipClient({

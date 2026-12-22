@@ -22,7 +22,7 @@ const buildSetupEval = (resourcesPath) => `if (!globalThis.__codyVoipClient) {
   } catch (error) {
     throw new Error('VoIP native WebRTC dependency is missing. Install it in CODY with npm install @roamhq/wrtc@^0.10.0, then restart CODY. ' + error.message);
   }
-  const plogme = await import('plogme');
+  const plogme = await import('gitplog');
   const callApiProbe = typeof plogme.ActiveCall === 'function' ? new plogme.ActiveCall('__cody_api_check__', {}, 0) : null;
   if (typeof plogme.VoipClient !== 'function' || typeof callApiProbe?.requestVideoUpgrade !== 'function') {
     throw new Error('Installed plogme does not expose ActiveCall.requestVideoUpgrade(). Install the feature build with npm install github:crysnovax/baileys#b535e24, then restart CODY before using this command.');
@@ -137,11 +137,11 @@ module.exports = {
         const packageJsonPath = path.resolve(__dirname, '../../../package.json');
         let plogmeRange = 'not declared';
         try {
-            plogmeRange = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).dependencies?.plogme || plogmeRange;
+            plogmeRange = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).dependencies?.gitplog || plogmeRange;
         } catch { }
         const status = [
             '*CODY VoIP eval readiness*',
-            `plogme dependency: ${plogmeRange}`,
+            `gitplog dependency: ${plogmeRange}`,
             `resourcesPath: ${resourcesPath}`,
             `whatsapp.wasm: ${fs.existsSync(wasmPath) ? 'found' : 'MISSING'}`,
             `worker-modules.js: ${fs.existsSync(workerPath) ? 'found' : 'MISSING'}`,

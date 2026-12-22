@@ -60,8 +60,8 @@ const sendCatalog = async (sock, m, products, nextPageCursor, label, limit, { us
         };
     });
 
-    if (typeof sock.sendPlogmeMessage === 'function') {
-        await sock.sendPlogmeMessage(
+    if (typeof sock.sendGitplogResponse === 'function') {
+        await sock.sendGitplogResponse(
             m.chat,
             { products: productCards },
             undefined,

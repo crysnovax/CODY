@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('plogme')
+const { downloadContentFromMessage } = require('gitplog')
 
 module.exports = {
     name: "setpp",

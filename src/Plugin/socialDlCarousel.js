@@ -3,7 +3,7 @@
 let plogmeRuntime;
 
 function getPlogme() {
-    if (!plogmeRuntime) plogmeRuntime = require('plogme');
+    if (!plogmeRuntime) plogmeRuntime = require('gitplog');
     return plogmeRuntime;
 }
 

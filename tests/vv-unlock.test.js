@@ -6,7 +6,7 @@ const Module = require('node:module');
 
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return {
             downloadContentFromMessage: async function* () { yield Buffer.from('view-once-bytes'); },
         };

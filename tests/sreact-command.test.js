@@ -7,7 +7,7 @@ const path = require('node:path');
 const Module = require('node:module');
 const originalModuleLoad = Module._load;
 Module._load = function (request, parent, isMain) {
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return { downloadContentFromMessage: async () => ({ async *[Symbol.asyncIterator]() {} }) };
     }
     return originalModuleLoad.call(this, request, parent, isMain);

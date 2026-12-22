@@ -1,4 +1,4 @@
-const { downloadContentFromMessage, makeWASocket, generateWAMessageFromContent } = require('plogme');
+const { downloadContentFromMessage, makeWASocket, generateWAMessageFromContent } = require('gitplog');
 const { spawn } = require('child_process');
 
 module.exports = {

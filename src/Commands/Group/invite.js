@@ -1,4 +1,4 @@
-const { prepareWAMessageMedia, generateMessageIDV2 } = require('plogme')
+const { prepareWAMessageMedia, generateMessageIDV2 } = require('gitplog')
 
 module.exports = {
     name: 'invite',

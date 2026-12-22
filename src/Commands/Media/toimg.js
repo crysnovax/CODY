@@ -82,7 +82,7 @@ async function downloadAudioMessage(sock, audioMessage) {
 
     let downloadContentFromMessage
     try {
-        ({ downloadContentFromMessage } = require('plogme'))
+        ({ downloadContentFromMessage } = require('gitplog'))
     } catch {}
     if (typeof downloadContentFromMessage !== 'function') {
         try {

@@ -3,7 +3,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { getList } = require('../../Plugin/accessListManager');
 const { getContextInfo, identityVariants, normalizeJid } = require('../../Plugin/identityUtils');
-const { downloadContentFromMessage } = require('plogme');
+const { downloadContentFromMessage } = require('gitplog');
 const { loadMentionSticker } = require('../../Plugin/mentionSticker');
 const {
     parseReactionCount,

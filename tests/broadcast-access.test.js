@@ -9,7 +9,7 @@ const { canRunBroadcast } = require('../src/Plugin/broadcastAccess');
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
     if (request === 'node-cron') return { schedule: () => ({ stop() {} }) };
-    if (request === 'plogme') return { proto: { WebMessageInfo: { fromObject: value => value } } };
+    if (request === 'gitplog') return { proto: { WebMessageInfo: { fromObject: value => value } } };
     return originalLoad.call(this, request, parent, isMain);
 };
 const broadcast = require('../src/Commands/Admin/broadcast');

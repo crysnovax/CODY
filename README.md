@@ -224,7 +224,7 @@ For one-time receive-path diagnostics, set the environment variable `CODY_TRACE_
 - Recommended: VPS / Linux server (AWS, Pterodactyl, etc.)
 - CODY social-media downloaders use the published npm package `social-dl@2.4.7`, pinned in `package-lock.json`; DramaBox and other short-drama commands use the package's shared provider resolver and save path.
 - Use `.applemusic <URL>`, `.threads <URL>`, `.rednote <URL>`, `.audiomack <URL>`, `.dramabox <URL>`, `.dramafren <URL>`, `.goodshort <URL>`, `.flextv <URL>`, `.moboreels <URL>`, `.reelshort <URL>`, `.anydrama <URL>`, `.shortmax <URL>`, and `.flickreels <URL>`. Short-drama commands accept `--best`, `--quality best|720p|480p`, `--lan <code>` (also `--lang`), and `--no-watermark` where supported. Apple Music requires a strict external match and falls back to Apple's official preview when no confident match is available. Apple Music catalog search remains available as `.amsearch <query>`.
-- warning ⚠️; this project was built specifically for forked bailey ```plogme``` and will totally malfunction without it
+- warning ⚠️; this project was built specifically for forked bailey ```gitplog``` and will totally malfunction without it
 
 ---
 
@@ -676,7 +676,7 @@ google-chrome --user-data-dir="$HOME/.cache/wa-voip-chrome" --remote-debugging-a
 After installing dependencies and opening WhatsApp Web in that Chrome profile, download the runtime files into CODY's `call-resources` directory:
 
 ```sh
-node ./node_modules/plogme/lib/Call/fetch-wasm-resources.mjs
+node ./node_modules/gitplog/lib/Call/fetch-wasm-resources.mjs
 ```
 
 The script creates `call-resources/assets/wasm/whatsapp.wasm` and `worker-modules.js`. Keep these account/runtime files private and out of Git. Restart CODY after updating/installing dependencies, then run `.voipready` in a private chat with the bot. Paste its snippets into `$` or `.eval` in the order shown: setup once; wait for an incoming audio call; paste answer; wait for the connected event; paste upgrade; and use cleanup when finished. CODY does not automatically capture the server's camera or microphone. To use a real camera, replace the generated test-pattern frame source with an application-specific camera adapter that yields tightly packed NV12 frames.

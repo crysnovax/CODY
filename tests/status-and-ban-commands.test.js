@@ -4,7 +4,7 @@ const test = require('node:test');
 
 const originalLoad = Module._load;
 Module._load = function patchedLoad(request, parent, isMain) {
-    if (request === 'plogme') {
+    if (request === 'gitplog') {
         return {
             downloadContentFromMessage: async function* () {
                 yield Buffer.from('unused');
