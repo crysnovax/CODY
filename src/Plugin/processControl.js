@@ -27,7 +27,7 @@ function requestRestart(reason = 'manual', delayMs = 0) {
                 console.warn('[CDLOG] supervisor restart failed:', error.message);
             }
         }
-        // Local/legacy launches are still supported; cdloger will restart a
+        // Local/legacy launches are still supported; cdloga will restart a
         // child that exits, while a direct node launch simply terminates.
         process.exit(0);
         return false;

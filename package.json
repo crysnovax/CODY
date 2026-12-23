@@ -67,7 +67,8 @@
     "pdfkit": "^0.17.2",
     "pino": "^8.17.2",
     "play-dl": "^1.9.7",
-    "gitplog": "^1.1.0",
+    "gitplog": "^1.1.1",
+    "cdloga": "0.0.2",
     "qrcode": "^1.5.4",
     "ruhend-scraper": "^9.0.5",
     "sharp": "^0.35.3",
@@ -81,7 +82,6 @@
     "ytdl-core": "^4.11.5"
   },
   "_temporarilyDisabledDependencies": {
-    "cdloger": "^0.2.2",
     "voip-core": "^0.1.0-beta.0",
     "voip-plogme": "^0.1.0-beta.0",
     "voip-tinyasr": "^0.1.0-beta.0",

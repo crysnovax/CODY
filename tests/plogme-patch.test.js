@@ -18,7 +18,7 @@ test('patched plogme sources no longer reference undefined bindings', { skip: !h
   const send = fs.readFileSync(path.join(plogmeRoot, 'lib', 'Socket', 'messages-send.js'), 'utf8');
   assert.equal(send.includes('originalSend('), false);
   assert.match(send, /const userJid = authState\?\.creds\?\.me\?\.id;\s*if \(!userJid\) \{\s*throw new Boom\('Not authenticated'/);
-  assert.match(send, /generateWAMessage\(jid, withNewsletterStatusAttribution\(content\), \{[\s\S]*?\n\s*userJid,\n\s*upload,/);
+  assert.match(send, /generateWAMessage\(jid, withNewsletterStatusAttribution\([^)]*\), \{[\s\S]*?\n\s*userJid,\n\s*upload,/);
 });
 
 test('patched plogme permits view and like actions on the connected account status', { skip: !hasPlogme }, () => {

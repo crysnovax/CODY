@@ -23,7 +23,7 @@ test('menu uses MENU_URL from the environment for its default live media', () =>
     assert.match(source, /thumbnail: liveThumbnailUrl/);
 });
 
-test('production start enables child ANSI colors through cdloger', () => {
+test('production start enables child ANSI colors through cdloga', () => {
     const packageJson = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
     assert.match(packageJson.scripts.start, /^cdlog --color run/);
     assert.doesNotMatch(packageJson.scripts.start, /FORCE_COLOR=/);
