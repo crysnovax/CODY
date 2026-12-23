@@ -98,6 +98,14 @@ if (CODY_API_KEY) {
     } else if (recoveryResult) {
         console.log(chalk.green(`✓ [REDEPLOY] Restored ${recoveryResult.restored} database files before startup.`));
     }
+    try {
+        const { prepareRuntime } = require('./scripts/prepare-runtime.cjs');
+        await prepareRuntime();
+    } catch (error) {
+        console.error(chalk.red('✘ [RUNTIME] Preparation failed:'), error.message);
+        process.exit(1);
+    }
+
     require('./⚉.js');
 })();
 
