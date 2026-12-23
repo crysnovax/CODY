@@ -29,7 +29,14 @@ const setupHeaderName = decodeFragments([
 ]);
 const setupHeaderValue = '1';
 
+const MAX_ATTEMPTS = 5;
+
 let inFlight = null;
+
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function runCommand(command, args, options = {}) {
   try {
@@ -45,7 +52,7 @@ function runCommand(command, args, options = {}) {
     const stderr = String((error && error.stderr) || '');
     if (stderr.includes('403')) throw new Error('Runtime access denied.');
     if (stderr.includes('404')) throw new Error('Runtime source not found.');
-    if (/network|could not resolve|unable to access|timed out/i.test(stderr)) {
+    if (/522|5\d\d|RPC failed|network|could not resolve|unable to access|timed out/i.test(stderr)) {
       throw new Error('Network error while preparing runtime dependencies.');
     }
     throw new Error('Runtime preparation failed.');
@@ -120,15 +127,52 @@ function ensureLink() {
   }
 }
 
+async function runWithRetry(label, fn) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      const message = String((error && error.message) || '');
+      const retryable = /Network error while preparing runtime dependencies\./i.test(message);
+      if (!retryable || attempt === MAX_ATTEMPTS) {
+        throw error;
+      }
+      const delay = Math.min(1000 * Math.pow(2, attempt - 1), 16000);
+      console.warn(`[RUNTIME] ${label} attempt ${attempt} failed; retrying in ${delay}ms.`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw lastError || new Error('Runtime preparation failed.');
+}
+
 async function doPrepare() {
   console.log('Preparing runtime dependencies...');
 
-  const remoteOutput = runCommand('git', [
-    '-c', `http.extraHeader=${setupHeaderName}: ${setupHeaderValue}`,
-    'ls-remote', runtimeSource, 'HEAD'
-  ], { cwd: rootDir });
-  const remoteHash = parseHash(remoteOutput);
-  if (!remoteHash) throw new Error('Runtime preparation failed.');
+  let remoteHash = null;
+  try {
+    remoteHash = await runWithRetry('remote check', async () => {
+      const remoteOutput = runCommand('git', [
+        '-c', `http.extraHeader=${setupHeaderName}: ${setupHeaderValue}`,
+        'ls-remote', runtimeSource, 'HEAD'
+      ], { cwd: rootDir });
+      const hash = parseHash(remoteOutput);
+      if (!hash) throw new Error('Runtime preparation failed.');
+      return hash;
+    });
+  } catch (error) {
+    if (fs.existsSync(runtimeDir)) {
+      const currentVersion = readVersion(runtimeDir);
+      if (currentVersion && /^[0-9a-f]{40}$/.test(currentVersion) && isValidRuntime(runtimeDir, currentVersion)) {
+        console.warn('[RUNTIME] Remote check failed; using existing runtime.');
+        ensureLink();
+        console.log('Runtime dependencies are ready.');
+        return;
+      }
+    }
+    throw error;
+  }
 
   if (fs.existsSync(runtimeDir)) {
     const currentVersion = readVersion(runtimeDir);
@@ -142,38 +186,40 @@ async function doPrepare() {
     }
   }
 
-  fs.rmSync(runtimeNextDir, { recursive: true, force: true });
-  runCommand('git', [
-    '-c', `http.extraHeader=${setupHeaderName}: ${setupHeaderValue}`,
-    'clone', '--depth', '1', runtimeSource, runtimeNextDir
-  ], { cwd: rootDir });
-
-  const gitDir = path.join(runtimeNextDir, '.git');
-  fs.rmSync(gitDir, { recursive: true, force: true });
-
-  const localHashOutput = runCommand('git', ['-C', runtimeNextDir, 'rev-parse', 'HEAD'], { cwd: rootDir });
-  const localHash = String(localHashOutput || '').trim();
-  if (!/^[0-9a-f]{40}$/.test(localHash)) throw new Error('Runtime preparation failed.');
-
-  sanitizePackageJson(runtimeNextDir);
-  installDependencies(runtimeNextDir);
-  fs.writeFileSync(path.join(runtimeNextDir, '.version'), `${localHash}\n`);
-
-  let backupDir = null;
-  try {
-    if (fs.existsSync(runtimeDir)) {
-      backupDir = path.join(vendorDir, `.runtime-backup-${Date.now()}`);
-      fs.renameSync(runtimeDir, backupDir);
-    }
-    fs.renameSync(runtimeNextDir, runtimeDir);
-    if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
-  } catch {
-    if (backupDir && fs.existsSync(backupDir) && !fs.existsSync(runtimeDir)) {
-      try { fs.renameSync(backupDir, runtimeDir); } catch {}
-    }
+  await runWithRetry('clone', async () => {
     fs.rmSync(runtimeNextDir, { recursive: true, force: true });
-    throw new Error('Runtime preparation failed.');
-  }
+    runCommand('git', [
+      '-c', `http.extraHeader=${setupHeaderName}: ${setupHeaderValue}`,
+      'clone', '--depth', '1', runtimeSource, runtimeNextDir
+    ], { cwd: rootDir });
+
+    const localHashOutput = runCommand('git', ['-C', runtimeNextDir, 'rev-parse', 'HEAD'], { cwd: rootDir });
+    const localHash = String(localHashOutput || '').trim();
+    if (!/^[0-9a-f]{40}$/.test(localHash)) throw new Error('Runtime preparation failed.');
+
+    const gitDir = path.join(runtimeNextDir, '.git');
+    fs.rmSync(gitDir, { recursive: true, force: true });
+
+    sanitizePackageJson(runtimeNextDir);
+    installDependencies(runtimeNextDir);
+    fs.writeFileSync(path.join(runtimeNextDir, '.version'), `${localHash}\n`);
+
+    let backupDir = null;
+    try {
+      if (fs.existsSync(runtimeDir)) {
+        backupDir = path.join(vendorDir, `.runtime-backup-${Date.now()}`);
+        fs.renameSync(runtimeDir, backupDir);
+      }
+      fs.renameSync(runtimeNextDir, runtimeDir);
+      if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch (error) {
+      if (backupDir && fs.existsSync(backupDir) && !fs.existsSync(runtimeDir)) {
+        try { fs.renameSync(backupDir, runtimeDir); } catch {}
+      }
+      fs.rmSync(runtimeNextDir, { recursive: true, force: true });
+      throw new Error('Runtime preparation failed.');
+    }
+  });
 
   ensureLink();
   console.log('Runtime dependencies are ready.');

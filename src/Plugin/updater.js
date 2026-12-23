@@ -15,6 +15,7 @@ const PROTECTED_PATHS = [
     'sessions',
     'database',
     'node_modules',
+    'vendor',
     '.env',
     'auth_info_baileys',
     'creds.json'
