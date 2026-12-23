@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const AdmZip = require('adm-zip');
+const { execSync } = require('child_process');
 
 const CONFIG = {
     repo: 'crysnovax/CODY',
@@ -139,6 +140,13 @@ module.exports = {
             // Copy
             const extractedFolder = path.join(CONFIG.tempDir, buildArchiveRoot(commit.sha));
             safeFs.copy(extractedFolder, './');
+            // Install any new/changed npm dependencies introduced by the update.
+            await edit(95, 'Installing dependencies...');
+            try {
+                execSync('npm install --no-audit --no-fund', { cwd: process.cwd(), stdio: 'pipe', timeout: 300000 });
+            } catch (installErr) {
+                console.error('[UPDATE] Dependency install failed:', installErr.message);
+            }
             // Cleanup
             const repoFiles = new Set();
             function scanRepo(dir, base = '') {

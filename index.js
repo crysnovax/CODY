@@ -106,6 +106,18 @@ if (CODY_API_KEY) {
         process.exit(1);
     }
 
+    // Ensure runtime dependencies (e.g. gitplog) are installed before loading the bot.
+    try {
+        require.resolve('gitplog');
+    } catch (e) {
+        console.log(chalk.yellow('📦 Missing dependencies; running npm install...'));
+        try {
+            require('child_process').execSync('npm install --no-audit --no-fund', { cwd: process.cwd(), stdio: 'inherit', timeout: 300000 });
+        } catch (installErr) {
+            console.error(chalk.red('✘ [DEPS] npm install failed:'), installErr.message);
+        }
+    }
+
     require('./⚉.js');
 })();
 

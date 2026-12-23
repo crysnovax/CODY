@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const AdmZip = require('adm-zip');
+const { execSync } = require('child_process');
 
 const CONFIG = {
     repo: 'crysnovax/CODY',
@@ -95,6 +96,18 @@ async function performUpdate(options = {}) {
         const extractedFolder = path.join(CONFIG.tempDir, `${CONFIG.repo.split('/')[1]}-${CONFIG.branch}`);
         safeFs.copy(extractedFolder, './');
         log('Files copied.');
+
+        // Install any new/changed npm dependencies introduced by the update.
+        // node_modules is protected from being overwritten, so new packages
+        // (such as gitplog) would otherwise be missing and crash the bot.
+        try {
+            log('Installing dependencies...');
+            execSync('npm install --no-audit --no-fund', { cwd: process.cwd(), stdio: 'pipe', timeout: 300000 });
+            log('Dependencies installed.');
+        } catch (installErr) {
+            log(`Dependency install failed: ${installErr.message}`);
+            throw installErr;
+        }
 
         // Cleanup old/untracked
         const repoFiles = new Set();
