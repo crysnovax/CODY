@@ -27,6 +27,13 @@ test('patched plogme permits view and like actions on the connected account stat
   assert.match(statusActions, /CODY intentionally permits viewing\/liking the connected account's own status/);
 });
 
+test('status reactions omit addressing_mode and use an empty skmsg node', { skip: !hasPlogme }, () => {
+  const statusActions = fs.readFileSync(path.join(plogmeRoot, 'lib', 'Socket', 'status-actions.js'), 'utf8');
+  assert.equal(statusActions.includes('addressing_mode: addressingMode'), false);
+  const send = fs.readFileSync(path.join(plogmeRoot, 'lib', 'Socket', 'messages-send.js'), 'utf8');
+  assert.match(send, /reportingMessage = undefined;\s*binaryNodeContent\.push\(\{\s*tag: 'enc',\s*attrs: \{ v: '2', type: 'skmsg' \}\s*\}\);\s*\}\s*else if \(isGroupOrStatus && !isRetryResend\)/);
+});
+
 test('rich message helpers use the shared relay/edit path', { skip: !hasPlogme }, () => {
   const send = fs.readFileSync(path.join(plogmeRoot, 'lib', 'Socket', 'messages-send.js'), 'utf8');
   assert.match(send, /await relayRichMessage\(jid, fullMsg, options\);/);

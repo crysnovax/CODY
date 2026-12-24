@@ -60,16 +60,16 @@ const patches = [
     to: "    const statusReactionAudience = async (authorJid) => {\n        let normalizedAuthor = jidNormalizedUser(authorJid);\n        if (!isPnUser(normalizedAuthor) && !isLidUser(normalizedAuthor)) {\n            throw new Boom('Could not resolve the status author to a PN or LID JID', { statusCode: 400 });\n        }\n        if (isPnUser(normalizedAuthor)) {\n            try {\n                const mappedLid = await lidMapping?.getLIDForPN?.(normalizedAuthor);\n                if (typeof mappedLid === 'string' && isLidUser(jidNormalizedUser(mappedLid))) {\n                    normalizedAuthor = jidNormalizedUser(mappedLid);\n                }\n            }\n            catch {\n                // Keep the PN audience when the LID mapping is unavailable.\n            }\n        }\n        const preferLid = isLidUser(normalizedAuthor);"
   },
   {
-    id: 'status-reaction-await-lid-audience',
+    id: 'status-reaction-omit-addressing-mode',
     file: 'lib/Socket/status-actions.js',
-    from: "        const { statusJidList, addressingMode } = statusReactionAudience(authorJid);",
-    to: "        const { statusJidList, addressingMode } = await statusReactionAudience(authorJid);"
+    from: "        const { statusJidList, addressingMode } = statusReactionAudience(authorJid);\n        const { additionalAttributes, ...restOptions } = options;\n        return socket.sendMessage(STATUS_JID, {\n            react: { text: assertReactionText(emoji), key }\n        }, {\n            ...restOptions,\n            statusJidList,\n            ...(addressingMode\n                ? { additionalAttributes: { ...(additionalAttributes || {}), addressing_mode: addressingMode } }\n                : additionalAttributes\n                    ? { additionalAttributes }\n                    : {})\n        });",
+    to: "        const { statusJidList } = await statusReactionAudience(authorJid);\n        const { additionalAttributes, ...restOptions } = options;\n        return socket.sendMessage(STATUS_JID, {\n            react: { text: assertReactionText(emoji), key }\n        }, {\n            ...restOptions,\n            statusJidList,\n            ...(additionalAttributes ? { additionalAttributes } : {})\n        });"
   },
   {
-    id: 'status-reaction-lid-addressing',
+    id: 'status-reaction-empty-skmsg-attrs',
     file: 'lib/Socket/messages-send.js',
-    from: "                await assertSessions([...meRecipients, ...otherRecipients]);\n                const [meResult, otherResult] = await Promise.all([",
-    to: "                const statusReactionRecipients = [...meRecipients, ...otherRecipients];\n                if (statusReactionRecipients.length && statusReactionRecipients.every(jid => isLidUser(jid))) {\n                    additionalAttributes = {\n                        ...(additionalAttributes || {}),\n                        addressing_mode: 'lid'\n                    };\n                }\n                await assertSessions(statusReactionRecipients);\n                const [meResult, otherResult] = await Promise.all(["
+    from: "                reportingMessage = undefined;\n                binaryNodeContent.push({\n                    tag: 'enc',\n                    attrs: { v: '2', type: 'skmsg', ...extraAttrs }\n                });\n            }\n            else if (isGroupOrStatus && !isRetryResend) {",
+    to: "                reportingMessage = undefined;\n                binaryNodeContent.push({\n                    tag: 'enc',\n                    attrs: { v: '2', type: 'skmsg' }\n                });\n            }\n            else if (isGroupOrStatus && !isRetryResend) {"
   },
   {
     id: 'mex-newsletter-framed-response',
