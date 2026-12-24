@@ -7,8 +7,60 @@ const ECO_API = process.env.ECO_API_URL || config.api?.economy || ECO_DEFAULT;
 
 const num = (v) => Number(v || 0).toLocaleString();
 
-function ecoErr(err, fallback = 'Failed') {
-    return err.response?.data?.error || err.message || fallback;
+const STATUS_MESSAGES = {
+    400: 'That action could not be completed right now. Please check your input and try again.',
+    401: 'Your economy session could not be verified. Please try again.',
+    403: 'You cannot do that right now.',
+    404: 'We could not find that economy account or item.',
+    409: 'That action is not possible right now. Please try again later.',
+    429: 'You are doing that too fast. Please wait a moment and try again.',
+    500: 'The economy service had a problem. Please try again later.',
+    502: 'The economy service is not responding. Please try again later.',
+    503: 'The economy service is busy. Please try again later.',
+    504: 'The economy service took too long to respond. Please try again later.'
+};
+
+function apiErrorMessage(err) {
+    const data = err?.response?.data ?? err?.data;
+    if (typeof data === 'string') return data.trim();
+    if (!data || typeof data !== 'object') return '';
+    for (const key of ['error', 'message', 'detail', 'msg']) {
+        const value = data[key];
+        if (typeof value === 'string' && value.trim()) return value.trim();
+        if (value && typeof value === 'object' && typeof value.message === 'string') return value.message.trim();
+    }
+    return '';
+}
+
+function friendlyEcoMessage(message) {
+    const text = String(message || '').trim();
+    if (!text) return '';
+    if (/^(HTTP \d{3}|Request failed with status code \d{3})$/i.test(text)) return '';
+    const cooldown = text.match(/cooldown[^0-9]*(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b/i);
+    if (cooldown) {
+        const count = Number(cooldown[1]);
+        const unit = cooldown[2].toLowerCase();
+        const unitName = unit.startsWith('h') ? 'hour' : unit.startsWith('m') ? 'minute' : 'second';
+        return `⏰ You are on cooldown. Please wait ${count} ${unitName}${count === 1 ? '' : 's'} and try again.`;
+    }
+    return text.replace(/^✘\s*/, '');
+}
+
+function ecoErr(err, fallback = 'Something went wrong. Please try again.') {
+    const apiMessage = friendlyEcoMessage(apiErrorMessage(err));
+    if (apiMessage) return apiMessage;
+    const status = Number(err?.response?.status || err?.status);
+    if (STATUS_MESSAGES[status]) return STATUS_MESSAGES[status];
+    const code = String(err?.code || '').toUpperCase();
+    const raw = String(err?.message || '').trim();
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT' || /timeout/i.test(raw)) {
+        return 'The economy service took too long to respond. Please try again.';
+    }
+    if (['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN'].includes(code) || /network/i.test(raw)) {
+        return 'Could not reach the economy service. Please check your connection and try again.';
+    }
+    const friendly = friendlyEcoMessage(raw);
+    return friendly || fallback;
 }
 
 // Bullet-proof API client: tries the configured base URL and then the
@@ -43,7 +95,15 @@ async function eco(endpoint, phone, body = {}) {
                     signal: AbortSignal.timeout(8000)
                 });
                 if (res.ok) return { data: await res.json(), status: res.status };
-                lastErr = new Error(`HTTP ${res.status}`);
+                let data = null;
+                const raw = await res.text().catch(() => '');
+                if (raw) {
+                    try { data = JSON.parse(raw); } catch { data = raw; }
+                }
+                const httpErr = new Error(`HTTP ${res.status}`);
+                httpErr.status = res.status;
+                httpErr.response = { status: res.status, data };
+                lastErr = httpErr;
             } catch (err) { lastErr = err; }
         }
     }
@@ -163,7 +223,7 @@ cmds.push({
             await sock.sendMessage(m.chat, { react: { text: '🔖', key: m.key } });
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Activation failed'}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Economy' }, err, 'Activation failed');
         }
     }
 });
@@ -195,9 +255,13 @@ cmds.push({
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
             if (err.response?.status === 404 || err.response?.data?.error?.includes('not')) {
-                return reply('`✘ Economy not activated! Use .economy activate <phone>`');
+                return sendEconomyCard(sock, m, phone, {
+                    icon: '⚠️', label: 'Balance',
+                    body: '✘ Economy not activated! Use .economy activate <phone>',
+                    fetchBalance: false
+                });
             }
-            reply(`\`✘ ${ecoErr(err, 'Failed to fetch balance')}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Balance' }, err, 'Failed to fetch balance');
         }
     }
 });
@@ -227,7 +291,7 @@ cmds.push({
             await sock.sendMessage(m.chat, { react: { text: '🔖', key: m.key } });
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Deposit failed'}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Deposit' }, err, 'Deposit failed');
         }
     }
 });
@@ -257,7 +321,7 @@ cmds.push({
             await sock.sendMessage(m.chat, { react: { text: '🔖', key: m.key } });
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Withdrawal failed'}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Withdraw' }, err, 'Withdrawal failed');
         }
     }
 });
@@ -295,7 +359,7 @@ cmds.push({
             await sock.sendMessage(m.chat, { react: { text: '🔖', key: m.key } });
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Payment failed'}\``);
+            await sendEconomyError(sock, m, senderPhone, { label: 'Pay' }, err, 'Payment failed');
         }
     }
 });
@@ -343,7 +407,7 @@ cmds.push({
             }
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Robbery failed'}\``);
+            await sendEconomyError(sock, m, robberPhone, { label: 'Rob' }, err, 'Robbery failed');
         }
     }
 });
@@ -376,7 +440,7 @@ cmds.push({
             await sock.sendMessage(m.chat, { react: { text: '🔖', key: m.key } });
         } catch (err) {
             await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-            reply(`\`✘ ${err.response?.data?.error || 'Work failed'}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Work' }, err, 'Work failed');
         }
     }
 });
@@ -412,7 +476,7 @@ cmds.push({
                 '💡 Use .alerts to check notifications!'
             );
         } catch (err) {
-            reply(`\`✘ ${ecoErr(err)}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Ecoprofile' }, err, 'Could not load your profile. Please try again.');
         }
     }
 });
@@ -426,7 +490,12 @@ cmds.push({
         try {
             const res = await eco('GET /alerts', phone);
             const alerts = res.data.alerts || [];
-            if (!alerts.length) return reply('`🔔 No alerts! You\'re all clear.`');
+            if (!alerts.length) {
+                return sendEconomyCard(sock, m, phone, {
+                    icon: '🔔', label: 'Alerts', data: res.data,
+                    body: '🔔 No alerts! You are all clear.'
+                });
+            }
             const typeIcons = {
                 'payment_sent': '💸', 'payment_received': '📥',
                 'robbery_success': '😈', 'robbery_victim': '😱', 'robbery_failed': '👮',
@@ -445,7 +514,7 @@ cmds.push({
                 '💡 Both parties get alerts for every transaction!'
             );
         } catch (err) {
-            reply(`\`✘ ${err.response?.data?.error || 'Failed'}\``);
+            await sendEconomyError(sock, m, phone, { label: 'Alerts' }, err, 'Could not load alerts. Please try again.');
         }
     }
 });
@@ -458,7 +527,13 @@ cmds.push({
         try {
             const res = await eco('GET /admin/stats', '0');
             const users = (res.data.users || []).sort((a, b) => (b.balance + b.bank) - (a.balance + a.bank)).slice(0, 10);
-            if (!users.length) return reply('`📊 No users yet!`');
+            if (!users.length) {
+                return sendEconomyCard(sock, m, null, {
+                    icon: '📊', label: 'Leaderboard',
+                    body: '📊 No users yet!',
+                    fetchBalance: false
+                });
+            }
             const rows = [['🏆 Rank', '👤 Phone', '💰 Wealth']];
             users.forEach((u, i) => {
                 rows.push([`#${i + 1}`, u.phone, `${(u.balance + u.bank).toLocaleString()} coins`]);
@@ -470,7 +545,7 @@ cmds.push({
                 '💡 Work hard to climb the ranks!'
             );
         } catch (err) {
-            reply('`✘ Failed to load leaderboard`');
+            await sendEconomyError(sock, m, null, { label: 'Leaderboard' }, err, 'Failed to load leaderboard');
         }
     }
 });
@@ -493,6 +568,7 @@ function boldLabel(text) {
 }
 
 function formatCardBalance(value) {
+    if (value === null || value === undefined || value === '') return '';
     const n = Number(value);
     if (!Number.isFinite(n)) return '';
     const abs = Math.abs(n);
@@ -531,10 +607,11 @@ async function currentBalance(phone, data) {
     }
 }
 
-async function sendEconomyCard(sock, m, phone, { icon, label, body, data }) {
+async function sendEconomyCard(sock, m, phone, { icon, label, body, data, fetchBalance = true }) {
     const text = String(body ?? '').trim();
     if (!text) return;
-    const balance = formatCardBalance(await currentBalance(phone, data));
+    let balance = formatCardBalance(balanceFromResponse(data));
+    if (!balance && fetchBalance) balance = formatCardBalance(await currentBalance(phone, data));
     const title = `${icon} ${boldLabel(label)}${balance ? `     bal: ${balance}` : ''}`;
     if (typeof sock?.sendInteractiveContactCard === 'function') {
         try {
@@ -549,6 +626,16 @@ async function sendEconomyCard(sock, m, phone, { icon, label, body, data }) {
         }
     }
     await sock.sendMessage(m.chat, { text });
+}
+
+async function sendEconomyError(sock, m, phone, { label }, err, fallback) {
+    await sendEconomyCard(sock, m, phone, {
+        icon: '⚠️',
+        label,
+        body: `✘ ${ecoErr(err, fallback)}`,
+        data: err?.response?.data,
+        fetchBalance: false
+    });
 }
 
 // ==================== QUICK COMMANDS ====================
@@ -829,7 +916,8 @@ quick.forEach(q => {
                 await sock.sendMessage(m.chat, { react: { text: '✨', key: m.key } });
             } catch (err) {
                 await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } });
-                reply(`\`✘ ${ecoErr(err)}\``);
+                const label = q.n.charAt(0).toUpperCase() + q.n.slice(1);
+                await sendEconomyError(sock, m, phone, { label }, err);
             }
         }
     });
