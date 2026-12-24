@@ -475,42 +475,142 @@ cmds.push({
     }
 });
 
+// ==================== INTERACTIVE ECONOMY CARDS ====================
+const CARD_BUTTON_PARAMS = {
+    signup_id: 'test-signup-001',
+    subscription_timestamp: '1793181029',
+    promo_code: 'TEST_ONLY'
+};
+
+// Map ASCII letters to their mathematical sans-serif bold forms (𝗠𝗶𝗻𝗲, 𝗗𝗮𝗶𝗹𝘆).
+function boldLabel(text) {
+    return String(text || '').replace(/[A-Za-z]/g, ch => {
+        const code = ch >= 'a'
+            ? 0x1D5EE + ch.charCodeAt(0) - 97
+            : 0x1D5D4 + ch.charCodeAt(0) - 65;
+        return String.fromCodePoint(code);
+    });
+}
+
+function formatCardBalance(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '';
+    const abs = Math.abs(n);
+    for (const [size, suffix] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
+        if (abs >= size) {
+            const scaled = n / size;
+            const text = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(1).replace(/\.0$/, '');
+            return `${text}${suffix}`;
+        }
+    }
+    return String(Math.round(n));
+}
+
+function balanceFromResponse(data) {
+    const containers = [data, data?.data, data?.user, data?.data?.user, data?.account, data?.wallet];
+    for (const source of containers) {
+        if (!source || typeof source !== 'object') continue;
+        for (const key of ['balance', 'newBalance', 'new_balance', 'wallet', 'totalBalance', 'currentBalance', 'senderBalance']) {
+            const raw = source[key];
+            if (raw === undefined || raw === null || raw === '') continue;
+            const value = Number(raw);
+            if (Number.isFinite(value)) return value;
+        }
+    }
+    return null;
+}
+
+async function currentBalance(phone, data) {
+    const fromResponse = balanceFromResponse(data);
+    if (fromResponse !== null) return fromResponse;
+    try {
+        const res = await eco('GET /balance', phone);
+        return balanceFromResponse(res.data);
+    } catch {
+        return null;
+    }
+}
+
+async function sendEconomyCard(sock, m, phone, { icon, label, body, data }) {
+    const text = String(body ?? '').trim();
+    if (!text) return;
+    const balance = formatCardBalance(await currentBalance(phone, data));
+    const title = `${icon} ${boldLabel(label)}${balance ? `     bal: ${balance}` : ''}`;
+    if (typeof sock?.sendInteractiveContactCard === 'function') {
+        try {
+            await sock.sendInteractiveContactCard(m.chat, {
+                title,
+                body: text,
+                buttonParams: { ...CARD_BUTTON_PARAMS }
+            });
+            return;
+        } catch (err) {
+            console.error('[ECON CARD FALLBACK]', err.message || err);
+        }
+    }
+    await sock.sendMessage(m.chat, { text });
+}
+
 // ==================== QUICK COMMANDS ====================
 const quick = [
     { n: 'fish', a: ['fishing'], u: '.fish', d: 'Go fishing',
         f: async (s, m, p) => {
             const r = await eco('POST /fish', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `🎣 *${r.data.item}*\n💰 +${r.data.reward.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🎣', label: 'Fish', data: d,
+                body: d.message || `🎣 You caught ${d.item || 'a fish'} worth 💰${num(d.reward)}!`
+            });
         }
     },
     { n: 'mine', a: ['mining'], u: '.mine', d: 'Mine for ores',
         f: async (s, m, p) => {
             const r = await eco('POST /mine', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `⛏️ *${r.data.ore}*\n💰 +${r.data.reward.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🪎', label: 'Mine', data: d,
+                body: d.message || `⛏️ You mined 🪨 ${d.ore || 'Ore'} worth 💰${num(d.reward)}!`
+            });
         }
     },
     { n: 'hunt', a: ['hunting'], u: '.hunt', d: 'Hunt animals',
         f: async (s, m, p) => {
             const r = await eco('POST /hunt', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `🏹 *${r.data.animal}*\n💰 +${r.data.reward.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🏹', label: 'Hunt', data: d,
+                body: d.message || `🏹 You hunted ${d.animal || 'an animal'} worth 💰${num(d.reward)}!`
+            });
         }
     },
     { n: 'beg', a: ['plead'], u: '.beg', d: 'Beg for coins',
         f: async (s, m, p) => {
             const r = await eco('POST /beg', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `🥺 Someone gave you *${r.data.reward} coins!*` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🥺', label: 'Beg', data: d,
+                body: d.message || `🥺 Someone gave you 💰${num(d.reward)}!`
+            });
         }
     },
     { n: 'crime', u: '.crime', d: 'Commit a crime',
         f: async (s, m, p) => {
             const r = await eco('POST /crime', p);
-            await s.sendMessage(m.chat, { text: r.data.message || (r.data.success ? `🔫 Success! +${r.data.reward} coins` : `🚔 Busted!`) });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🔫', label: 'Crime', data: d,
+                body: d.message || (d.success ? `🔫 Success! 💰+${num(d.reward)}` : '🚔 Busted!')
+            });
         }
     },
     { n: 'drugs', u: '.drugs', d: 'Deal drugs',
         f: async (s, m, p) => {
             const r = await eco('POST /drugs', p);
-            await s.sendMessage(m.chat, { text: r.data.message || (r.data.success ? `💊 Profit! +${r.data.profit} coins` : `🚨 Busted!`) });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '💊', label: 'Drugs', data: d,
+                body: d.message || (d.success ? `💊 Profit! 💰+${num(d.profit)}` : '🚨 Busted!')
+            });
         }
     },
     { n: 'gamble', u: '.gamble <amount>', d: 'Gamble coins',
@@ -518,7 +618,11 @@ const quick = [
             const amt = parseInt(a[0]);
             if (!amt || amt <= 0) return s.sendMessage(m.chat, { text: '`✘ .gamble <amount>`' });
             const r = await eco('POST /gamble', p, { amount: amt });
-            await s.sendMessage(m.chat, { text: r.data.message || (r.data.win ? `🎰 Won ${r.data.won} coins!` : `🎰 Lost ${r.data.lost} coins`) });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🎰', label: 'Gamble', data: d,
+                body: d.message || (d.win ? `🎰 Won 💰${num(d.won)}!` : `🎰 Lost 💰${num(d.lost)}!`)
+            });
         }
     },
     { n: 'invest', u: '.invest <symbol> <amount>', d: 'Invest in stocks',
@@ -527,25 +631,43 @@ const quick = [
             const amt = parseInt(a[1]);
             if (!symbol || !amt) return s.sendMessage(m.chat, { text: '`✘ .invest <CRYP|TECH|OIL|GOLD|FOOD> <amount>`' });
             const r = await eco('POST /invest', p, { symbol, amount: amt });
-            await s.sendMessage(m.chat, { text: r.data.message || `📈 Invested ${amt} in ${symbol}` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '📈', label: 'Invest', data: d,
+                body: d.message || `📈 Invested 💰${num(amt)} in ${symbol}`
+            });
         }
     },
     { n: 'sellinvest', a: ['sellstocks', 'cashout'], u: '.sellinvest', d: 'Sell stocks',
         f: async (s, m, p) => {
             const r = await eco('POST /sell-investments', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `📊 Sold! Return: ${r.data.totalReturn.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '📊', label: 'Sell Invest', data: d,
+                body: d.message || `📊 Sold! Return: 💰${num(d.totalReturn)}`
+            });
         }
     },
     { n: 'daily', u: '.daily', d: 'Daily reward',
         f: async (s, m, p) => {
             const r = await eco('POST /daily', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `📅 Daily: +${r.data.reward.toLocaleString()} coins` });
+            const d = r.data || {};
+            const streak = d.streak ?? d.dailyStreak ?? d.currentStreak;
+            const fallback = `📅 Daily reward: 💰${num(d.reward)}${streak != null ? ` (Streak: ${streak} days)` : ''}`;
+            await sendEconomyCard(s, m, p, {
+                icon: '🗓️', label: 'Daily', data: d,
+                body: d.message || fallback
+            });
         }
     },
     { n: 'weekly', u: '.weekly', d: 'Weekly bonus',
         f: async (s, m, p) => {
             const r = await eco('POST /weekly', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `🎁 Weekly: +${r.data.reward.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🎁', label: 'Weekly', data: d,
+                body: d.message || `🎁 Weekly bonus: 💰${num(d.reward)}`
+            });
         }
     },
     { n: 'attack', u: '.attack <phone>', d: 'Attack player',
@@ -556,7 +678,11 @@ const quick = [
             const t = (a[0] || '').replace(/[^0-9]/g, '');
             if (!t) return s.sendMessage(m.chat, { text: '`✘ .attack <phone>`' });
             const r = await eco('POST /attack', p, { target: t });
-            await s.sendMessage(m.chat, { text: r.data.message || (r.data.win ? `⚔️ Victory! +${r.data.stolen.toLocaleString()} coins` : `💀 Defeat!`) });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '⚔️', label: 'Attack', data: d,
+                body: d.message || (d.win ? `⚔️ Victory! 💰+${num(d.stolen)}` : '💀 Defeat!')
+            });
         }
     },
     { n: 'gift', u: '.gift <phone> <amount>', d: 'Gift coins',
@@ -567,8 +693,11 @@ const quick = [
             const t = (a[0] || '').replace(/[^0-9]/g, '');
             const amt = parseInt(a[1]);
             if (!t || !amt) return s.sendMessage(m.chat, { text: '`✘ .gift <phone> <amount>`' });
-            await eco('POST /gift', p, { to: t, amount: amt });
-            await s.sendMessage(m.chat, { text: `🎁 Gift sent! Recipient will be notified by their bot.` });
+            const r = await eco('POST /gift', p, { to: t, amount: amt });
+            await sendEconomyCard(s, m, p, {
+                icon: '🎁', label: 'Gift', data: r.data,
+                body: '🎁 Gift sent! Recipient will be notified by their bot.'
+            });
         }
     },
     { n: 'loan', u: '.loan <amount>', d: 'Take loan',
@@ -576,13 +705,21 @@ const quick = [
             const amt = parseInt(a[0]);
             if (!amt) return s.sendMessage(m.chat, { text: '`✘ .loan <amount>`' });
             const r = await eco('POST /loan', p, { amount: amt });
-            await s.sendMessage(m.chat, { text: r.data.message || `💳 Loan: ${r.data.loanAmount.toLocaleString()} coins` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '💳', label: 'Loan', data: d,
+                body: d.message || `💳 Loan: 💰${num(d.loanAmount)}`
+            });
         }
     },
     { n: 'repayloan', a: ['payloan'], u: '.repayloan', d: 'Repay loan',
         f: async (s, m, p) => {
             const r = await eco('POST /repay-loan', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `✅ Loan repaid!` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '✅', label: 'Repay Loan', data: d,
+                body: d.message || '✅ Loan repaid!'
+            });
         }
     },
     { n: 'shop', u: '.shop', d: 'View shop',
@@ -598,7 +735,11 @@ const quick = [
             const item = a.join('_').replace(/\s/g, '_');
             if (!item) return s.sendMessage(m.chat, { text: '`✘ .buy pickaxe`' });
             const r = await eco('POST /buy', p, { item });
-            await s.sendMessage(m.chat, { text: `🛒 ${r.data.message || 'Purchased!'}` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🛒', label: 'Buy', data: d,
+                body: `🛒 ${d.message || 'Purchased!'}`
+            });
         }
     },
     { n: 'sell', u: '.sell <item>', d: 'Sell item',
@@ -606,14 +747,24 @@ const quick = [
             const item = a.join('_').replace(/\s/g, '_');
             if (!item) return s.sendMessage(m.chat, { text: '`✘ .sell pickaxe`' });
             const r = await eco('POST /sell', p, { item });
-            await s.sendMessage(m.chat, { text: `💸 ${r.data.message || 'Sold!'}` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '💸', label: 'Sell', data: d,
+                body: `💸 ${d.message || 'Sold!'}`
+            });
         }
     },
     { n: 'inventory', a: ['inv'], u: '.inventory', d: 'View backpack',
         f: async (s, m, p) => {
             const r = await eco('GET /inventory', p);
-            const items = r.data.inventory || [];
-            if (!items.length) return s.sendMessage(m.chat, { text: '`🎒 Empty!`' });
+            const d = r.data || {};
+            const items = d.inventory || [];
+            if (!items.length) {
+                return sendEconomyCard(s, m, p, {
+                    icon: '🎒', label: 'Inventory', data: d,
+                    body: '🎒 Your backpack is empty!'
+                });
+            }
             const rows = [['🎒 Item', '📦 Qty']];
             items.forEach(i => rows.push([i.name, i.quantity]));
             await sendTable(s, m.chat, '## 🎒 Inventory', '📦 Items', rows, '.sell <item>');
@@ -624,13 +775,22 @@ const quick = [
             const stat = a[0];
             if (!stat) return s.sendMessage(m.chat, { text: '`✘ .training strength|luck|intelligence`' });
             const r = await eco('POST /training', p, { stat });
-            await s.sendMessage(m.chat, { text: `💪 ${r.data.message}\nStr: ${r.data.stats?.strength||0} | Luck: ${r.data.stats?.luck||0} | Int: ${r.data.stats?.intelligence||0}` });
+            const d = r.data || {};
+            const stats = `Str: ${d.stats?.strength || 0} | Luck: ${d.stats?.luck || 0} | Int: ${d.stats?.intelligence || 0}`;
+            await sendEconomyCard(s, m, p, {
+                icon: '💪', label: 'Training', data: d,
+                body: `💪 ${d.message || 'Training complete!'}\n${stats}`
+            });
         }
     },
     { n: 'levelup', u: '.levelup', d: 'Level up',
         f: async (s, m, p) => {
             const r = await eco('POST /levelup', p);
-            await s.sendMessage(m.chat, { text: r.data.message || `⭐ Level ${r.data.level}!` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '⭐', label: 'Level Up', data: d,
+                body: d.message || `⭐ Level ${d.level}!`
+            });
         }
     },
     { n: 'travel', u: '.travel <dest>', d: 'Travel',
@@ -638,7 +798,11 @@ const quick = [
             const dest = a[0];
             if (!dest) return s.sendMessage(m.chat, { text: '`✘ city|forest|ocean|mountains`' });
             const r = await eco('POST /travel', p, { destination: dest });
-            await s.sendMessage(m.chat, { text: `✈️ ${r.data.message || 'Travelled!'}` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '✈️', label: 'Travel', data: d,
+                body: `✈️ ${d.message || 'Travelled!'}`
+            });
         }
     },
     { n: 'faction', u: '.faction <join/leave> <name>', d: 'Join faction',
@@ -646,7 +810,11 @@ const quick = [
             const action = a[0], faction = a[1];
             if (!action) return s.sendMessage(m.chat, { text: '`✘ .faction join|leave <thieves|hunters|miners>`' });
             const r = await eco('POST /faction', p, { action, faction });
-            await s.sendMessage(m.chat, { text: r.data.message || `🎯 ${r.data.faction || 'None'}` });
+            const d = r.data || {};
+            await sendEconomyCard(s, m, p, {
+                icon: '🎯', label: 'Faction', data: d,
+                body: d.message || `🎯 ${d.faction || 'None'}`
+            });
         }
     }
 ];
