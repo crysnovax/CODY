@@ -6,6 +6,66 @@ const util = require('util')
 const execAsync = util.promisify(exec)
 const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message')
 const MAX_STICKER_AUDIO_SECONDS = 14
+const MAX_STICKER_BYTES = 500 * 1024
+
+function isAnimatedWebp(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false
+    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') return false
+    let offset = 12
+    while (offset + 8 <= buffer.length) {
+        const chunk = buffer.toString('ascii', offset, offset + 4)
+        const size = buffer.readUInt32LE(offset + 4)
+        if (chunk === 'VP8X' && offset + 8 < buffer.length && (buffer[offset + 8] & 0x02)) return true
+        if (chunk === 'ANIM' || chunk === 'ANMF') return true
+        offset += 8 + size + (size % 2)
+    }
+    return false
+}
+
+async function probeDurationSeconds(filePath) {
+    try {
+        const { stderr } = await execAsync(`ffmpeg -hide_banner -i "${filePath}"`)
+        return parseFfmpegDuration(stderr)
+    } catch (error) {
+        return parseFfmpegDuration(error?.stderr)
+    }
+}
+
+function parseFfmpegDuration(text) {
+    const match = String(text || '').match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
+    if (!match) return 0
+    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+}
+
+// Build an animated WebP that fits WhatsApp's animated sticker size limit.
+// Lower fps/quality (and finally duration) until the output is small enough.
+async function renderVideoSticker(inPath, webpPath, seconds) {
+    const profiles = [
+        { fps: 12, quality: 70, duration: seconds },
+        { fps: 10, quality: 55, duration: seconds },
+        { fps: 8, quality: 40, duration: seconds },
+        { fps: 6, quality: 30, duration: seconds },
+        { fps: 6, quality: 30, duration: Math.min(seconds, 8) },
+        { fps: 5, quality: 25, duration: Math.min(seconds, 5) }
+    ]
+    let lastError
+    for (const profile of profiles) {
+        try { fs.unlinkSync(webpPath) } catch {}
+        const duration = Math.max(0.1, profile.duration).toFixed(2)
+        await execAsync(`ffmpeg -y -i "${inPath}" -t ${duration} -vf "fps=${profile.fps},scale=512:512:force_original_aspect_ratio=increase,crop=512:512:(iw-ow)/2:(ih-oh)/2,format=yuva420p" -c:v libwebp -lossless 0 -q:v ${profile.quality} -loop 0 -an -preset default -compression_level 6 "${webpPath}"`)
+        const buffer = fs.readFileSync(webpPath)
+        if (!isAnimatedWebp(buffer)) {
+            lastError = new Error('Video conversion did not produce an animated WebP sticker')
+            continue
+        }
+        if (buffer.length > MAX_STICKER_BYTES) {
+            lastError = new Error(`Video sticker is too large (${(buffer.length / 1024).toFixed(0)} KB)`)
+            continue
+        }
+        return { buffer, seconds: Number(duration) }
+    }
+    throw lastError || new Error('Could not create a video sticker')
+}
 
 // Drafts are intentionally scoped to the chat and sender so one user's add
 // workflow cannot accidentally consume another user's sticker or audio.
@@ -36,14 +96,15 @@ function tempName(prefix, stamp, extension) {
     return `/tmp/${prefix}-${stamp}.${extension}`
 }
 
-async function encodeAudioBuffer(audioBuffer, stamp, extension = 'mpeg') {
+async function encodeAudioBuffer(audioBuffer, stamp, extension = 'mpeg', maxSeconds = MAX_STICKER_AUDIO_SECONDS) {
     if (!audioBuffer?.length) throw new Error('Downloaded audio is empty')
     const safeExtension = /^[a-z\d]{1,8}$/i.test(String(extension)) ? extension : 'bin'
     const inPath = tempName('saudio-in', stamp, safeExtension)
     const outPath = tempName('saudio-out', stamp, 'ogg')
     fs.writeFileSync(inPath, audioBuffer)
     try {
-        await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0 -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${MAX_STICKER_AUDIO_SECONDS} -f ogg "${outPath}"`)
+        const limit = Math.min(Math.max(0.1, Number(maxSeconds) || MAX_STICKER_AUDIO_SECONDS), MAX_STICKER_AUDIO_SECONDS)
+        await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0 -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${limit} -f ogg "${outPath}"`)
         const converted = fs.readFileSync(outPath)
         return { url: `data:audio/ogg;base64,${converted.toString('base64')}` }
     } finally {
@@ -92,16 +153,19 @@ async function createStickerAudioPayload(target, audioUrl = '') {
         const webpPath = tempName('saudio-vid', stamp, 'webp')
         fs.writeFileSync(inPath, rawBuffer)
         try {
+            const probedSeconds = await probeDurationSeconds(inPath)
+            const clipSeconds = Math.min(probedSeconds || MAX_STICKER_AUDIO_SECONDS, MAX_STICKER_AUDIO_SECONDS)
             // Match .sticker: centered 512x512 crop, not letterbox padding.
-            await execAsync(`ffmpeg -y -i "${inPath}" -t ${MAX_STICKER_AUDIO_SECONDS} -vf "fps=12,scale=512:512:force_original_aspect_ratio=increase,crop=512:512:(iw-ow)/2:(ih-oh)/2,format=yuva420p" -c:v libwebp -lossless 0 -q:v 70 -loop 0 -an "${webpPath}"`)
-            stickerBuffer = fs.readFileSync(webpPath)
+            const rendered = await renderVideoSticker(inPath, webpPath, clipSeconds)
+            stickerBuffer = rendered.buffer
+            const effectiveSeconds = rendered.seconds
 
             let audioBuffer
             if (audioUrl) {
                 const ar = await fetch(audioUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } })
                 if (!ar.ok) throw new Error('Audio URL na 404')
                 audioBuffer = Buffer.from(await ar.arrayBuffer())
-                stickerAudio = await encodeAudioBuffer(audioBuffer, stamp)
+                stickerAudio = await encodeAudioBuffer(audioBuffer, stamp, 'mpeg', effectiveSeconds)
             } else {
                 const oggPath = tempName('saudio-vid-sound', stamp, 'ogg')
                 try {
@@ -110,7 +174,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
                     // mono 48 kHz profile as the known-good sticker-audio
                     // fixture. Generic low-bitrate extraction can render the
                     // sticker correctly while WhatsApp rejects its sound.
-                    await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${MAX_STICKER_AUDIO_SECONDS} -f ogg "${oggPath}"`)
+                    await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${effectiveSeconds.toFixed(2)} -f ogg "${oggPath}"`)
                     audioBuffer = fs.readFileSync(oggPath)
                     if (!audioBuffer.length || audioBuffer.subarray(0, 4).toString() !== 'OggS') throw new Error('Video audio conversion did not produce a valid Ogg stream')
                     stickerAudio = { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
@@ -199,7 +263,7 @@ module.exports = {
             if (action === 'push') {
                 const draft = saudioDrafts.get(draftKey(m))
                 if (!draft?.stickerBuffer || !draft?.stickerAudio) return reply('Add both a sticker and audio first: reply to each with `.saudio add`, then use `.saudio push`.')
-                await sock.sendMessage(m.chat, { sticker: draft.stickerBuffer, stickerAudio: draft.stickerAudio }, { quoted: m })
+                await sock.sendMessage(m.chat, { sticker: draft.stickerBuffer, stickerAudio: draft.stickerAudio, isAnimated: isAnimatedWebp(draft.stickerBuffer) }, { quoted: m })
                 saudioDrafts.delete(draftKey(m))
                 return
             }
@@ -208,7 +272,8 @@ module.exports = {
             const payload = await createStickerAudioPayload(m.quoted, audioUrl)
             await sock.sendMessage(m.chat, {
                 sticker: payload.stickerBuffer,
-                stickerAudio: payload.stickerAudio
+                stickerAudio: payload.stickerAudio,
+                isAnimated: isAnimatedWebp(payload.stickerBuffer)
             }, { quoted: m })
         } catch (err) {
             console.error('[SAUDIO]', err)
@@ -221,6 +286,9 @@ module.exports = {
     saudioHelp,
     mediaKind,
     encodeAudioBuffer,
+    isAnimatedWebp,
+    renderVideoSticker,
     MAX_STICKER_AUDIO_SECONDS,
+    MAX_STICKER_BYTES,
     _drafts: saudioDrafts
 }

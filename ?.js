@@ -44,6 +44,16 @@ const { handleChatbotCompatibility } = require('./src/Commands/AI/chatbot-compat
 
 const MARKER = '\u200E';
 
+// Gitplog media-channel annotation. The README asks for this to be on with
+// `id: 'default'` on image/video sends. Keep an explicit `med: false` opt-out.
+function withMediaChannelDefault(content, options = {}) {
+    const sendOptions = options && typeof options === 'object' ? options : {};
+    if (sendOptions.med === false) return sendOptions;
+    if (!(content && (content.image || content.video))) return sendOptions;
+    if (sendOptions.med === true && sendOptions.id) return sendOptions;
+    return { ...sendOptions, med: true, id: sendOptions.id || 'default' };
+}
+
 function configuredNumbers(value) {
     return String(value || '').split(',').map(item => item.replace(/\D/g, '')).filter(Boolean);
 }
@@ -243,6 +253,7 @@ const submitOutbound = async (jid, content, options) => {
     }
 };
 sock.sendMessage = async (jid, content, options = {}) => {
+    options = withMediaChannelDefault(content, options);
     try {
         if (jid === 'status@broadcast') {
             content = formatCommandContent(content, resolvePrefix(), getAll());
@@ -1098,3 +1109,5 @@ setInterval(() => {
         if (quoted?.cleanUp) quoted.cleanUp();
     } catch {}
 }, 60000);
+
+module.exports.withMediaChannelDefault = withMediaChannelDefault;

@@ -244,9 +244,11 @@ async function sendMentionSaudio(sock, jid, options = {}) {
     if (!fs.existsSync(stickerPath)) throw new Error('Configured mention saudio sticker is missing');
     const sticker = await fs.promises.readFile(stickerPath);
     if (!sticker.length || !mentionConfig.saudioAudio) throw new Error('Configured mention saudio audio is missing');
+    const { isAnimatedWebp } = require('../Media/sa.js');
     return sock.sendMessage(jid, {
         sticker,
-        stickerAudio: { url: mentionConfig.saudioAudio }
+        stickerAudio: { url: mentionConfig.saudioAudio },
+        isAnimated: isAnimatedWebp(sticker)
     }, options.quoted ? { quoted: options.quoted } : undefined);
 }
 
