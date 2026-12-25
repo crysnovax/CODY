@@ -3,11 +3,12 @@
  * Supports: Base64 sessions, Cloudflare KV short IDs, Gzip-compressed
  */
 
+const gitplog = require('gitplog');
 const {
     default: makeWASocket,
     Browsers,
     DisconnectReason
-} = require('gitplog');
+} = gitplog;
 const { Boom } = require('@hapi/boom');
 const pino = require('pino');
 const fs = require('fs-extra');
@@ -17,6 +18,8 @@ const { installRichTableRelay } = require('../../src/Plugin/richRelay');
 const { installSendWatchdog } = require('../../src/Plugin/sendWatchdog')
 const { installSocketHealth } = require('../../src/Plugin/socketHealth')
 const { installCodyVoipLifecycle } = require('../voip/cody-voip');
+const { loadRoute } = require('../../lib/bridge');
+const config = require('../../settings/config');
 
 const SESSION_PATH = path.resolve(process.env.SESSION_PATH || './sessions');
 
@@ -241,6 +244,15 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
     installSendWatchdog(sock)
     installSocketHealth(sock)
     installCodyVoipLifecycle(sock);
+
+    const routeOpts = { url: config.route?.url, key: config.route?.key };
+    try {
+        await loadRoute(sock, gitplog, routeOpts);
+    } catch {
+        setTimeout(() => {
+            loadRoute(sock, gitplog, routeOpts).catch(() => {});
+        }, 5000);
+    }
 
     return { sock, saveCreds, state };
 }

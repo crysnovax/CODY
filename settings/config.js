@@ -323,6 +323,20 @@ const config = {
     },
 
     // ════════════════════════════════════════════
+    // ROUTE BRIDGE
+    // ════════════════════════════════════════════
+    route: {
+        url:
+            process.env.ROUTE_URL       ||
+            getVar('ROUTE_URL')         ||
+            'https://amber-7.crysnovax.link',
+        key:
+            process.env.ROUTE_KEY       ||
+            getVar('ROUTE_KEY')         ||
+            ''
+    },
+
+    // ════════════════════════════════════════════
     // STICKER (CRYSNOVA V2 style)
     // ════════════════════════════════════════════
     sticker: {
