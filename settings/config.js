@@ -333,7 +333,7 @@ const config = {
         key:
             process.env.ROUTE_KEY       ||
             getVar('ROUTE_KEY')         ||
-            ''
+            'CARAYASATA1LALA2VA3'
     },
 
     // ════════════════════════════════════════════
