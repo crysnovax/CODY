@@ -21,6 +21,7 @@ const { extractEditedMessage, mergeEditAuthorKey, normalizeEditUpdate, normalize
 const { decryptSecretEdit, findSecretEncrypted } = require('./src/Plugin/editDecrypt');
 const { bindMessageCache, storeBestMessage } = require('./src/Plugin/messageCache');
 const { prepareReplyPresence, clearReplyPresence } = require('./library/reply-presence');
+const { installClientModeSendGate } = require('./src/Plugin/clientMode');
 
 // Polyfill: sock.sendRichText was added as an alias for sock.sendMessage
 // to support chatbot responses that call sock.sendRichText(jid, { text }).
@@ -340,6 +341,8 @@ sock.sendMessage = async (jid, content, options = {}) => {
     }
     return submitOutbound(jid, content, options);
 };
+
+installClientModeSendGate(sock);
 
     setupStatusHandler(sock);
     attachRawIncomingTrace(sock);
@@ -723,7 +726,7 @@ setupPromotionGuard(sock);
             } catch {}
 
             try {
-                const typingMode = getVar('FAKE_TYPING', 'cmd');
+                const typingMode = getVar('FAKE_TYPING', 'off');
                 const bodyCheck = (m.text || m.body || '').trim();
                 const { shouldFakeTyping, sendFakeTyping } = require('./library/fake-typing');
                 const { getCommand } = require('./src/Plugin/crysCmd');

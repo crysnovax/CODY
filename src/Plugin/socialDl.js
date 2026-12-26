@@ -4,6 +4,7 @@ const path = require('node:path');
 const { mkdir, readFile, stat, rm, writeFile } = require('node:fs/promises');
 const { fromBuffer } = require('file-type');
 const carouselMessage = require('./socialDlCarousel');
+const { isIOSMode } = require('./clientMode');
 
 let socialDlPromise;
 const MAX_GALLERY_IMAGES = 10;
@@ -372,12 +373,21 @@ function creatorDisplayName(media, explicitUsername) {
 
 async function sendInteractiveDownloaderVideo(sock, m, media, { provider, username } = {}) {
     if (!media?.buffer) throw new Error('Interactive video card requires a video buffer.');
+    const title = `ⓘ ${providerDisplayName(provider || media.platform, 'Social Downloader')}`;
+    const body = creatorDisplayName(media, username);
+    if (isIOSMode()) {
+        return sock.sendMessage(m.chat, {
+            video: media.buffer,
+            mimetype: media.mimetype || 'video/mp4',
+            caption: `${title}\n${body}`,
+        }, { quoted: m });
+    }
     if (typeof sock?.sendInteractiveContactCard !== 'function') {
         throw new Error('This build does not support interactive contact cards.');
     }
     return sock.sendInteractiveContactCard(m.chat, {
-        title: `ⓘ ${providerDisplayName(provider || media.platform, 'Social Downloader')}`,
-        body: creatorDisplayName(media, username),
+        title,
+        body,
         video: media.buffer,
         footer: 'Cody AI ⚉ • crysnovax.com',
         buttonParams: {
@@ -458,7 +468,7 @@ async function sendDownloadedMedia(sock, m, media, caption = '⬇️ *Social Dow
         provider: media?.platform || caption,
         username: media?.author || media?.username || media?.uploader
     });
-    return { sent: 1, total: 1, failed: 0, interactive: true };
+    return { sent: 1, total: 1, failed: 0, ...(isIOSMode() ? {} : { interactive: true }) };
 }
 
 async function sendImageCarousel(options) {

@@ -6,6 +6,7 @@ const { stripBotMarkerDeep, stripQuotedDeep } = require('../../Plugin/antiText')
 const { isViewOnce, unwrap: unwrapShared, findMedia: findSharedMedia } = require('../../Plugin/viewOnce');
 const { recoverMessageByKey } = require('../../Plugin/messageRecovery');
 const { mediaPayloadScore } = require('../../Plugin/messageCache');
+const { isIOSMode } = require('../../Plugin/clientMode');
 
 const DATA_FILE = path.join(__dirname, '../../../database/vv-reactions.json');
 const AUTOVV_FILE = path.join(__dirname, '../../../database/autovv.json');
@@ -117,7 +118,7 @@ function buildMediaPayload(type, buffer, media, caption) {
 
 async function sendUnlockedMedia(sock, targetJid, type, buffer, payload, options) {
   const mediaField = type === 'imageMessage' ? 'image' : type === 'videoMessage' ? 'video' : null;
-  if (mediaField && typeof sock?.sendInteractiveContactCard === 'function') {
+  if (mediaField && !isIOSMode() && typeof sock?.sendInteractiveContactCard === 'function') {
     await sock.sendInteractiveContactCard(targetJid, {
       title: 'CODY AI V2.0',
       body: 'View-once unlocked.',
@@ -618,6 +619,14 @@ module.exports = {
 const vvReactResends = new Map();
 const VVREACT_RESEND_TTL_MS = 20_000;
 const VVREACT_RESEND_WAIT_MS = 10_000;
+const vvReactionSeen = new Map();
+const VVREACT_SEEN_TTL_MS = 60_000;
+
+function reactionUpdates(updates) {
+  if (Array.isArray(updates)) return updates.filter(Boolean);
+  if (updates && typeof updates === 'object' && (updates.reaction || updates.key)) return [updates];
+  return [];
+}
 
 function vvReactScore(envelope) {
   if (!envelope?.message) return 0;
@@ -697,7 +706,7 @@ async function recoverVVReactTarget(sock, targetKey) {
 // every candidate is expanded to all of its known forms before the opt-in
 // check. One exact string match is not enough: the owner and sudo users can
 // send `.vvreact on` in one form and react in the other.
-async function vvReactIdentities(sock, reactionKey, reaction) {
+async function vvReactIdentities(sock, reactionKey, reaction, targetKey = null) {
   const { normalizeJid, jidVariants } = require('./vvreact');
   const ownJids = [sock?.user?.id, sock?.user?.lid, sock?.user?.jid]
     .map(normalizeJid)
@@ -717,9 +726,10 @@ async function vvReactIdentities(sock, reactionKey, reaction) {
   const raw = [...direct];
   if (isOwn) {
     raw.unshift(...ownJids);
-  } else if (!raw.length && reactionKey?.remoteJid && !reactionKey.remoteJid.endsWith('@g.us')) {
-    // Direct chat: the reaction stanza's chat JID is the reactor.
-    raw.push(normalizeJid(reactionKey.remoteJid));
+  } else if (!raw.length) {
+    // Direct chat: the reaction stanza's chat JID (or the reacted chat) is the reactor.
+    const directChat = reactionKey?.remoteJid || targetKey?.remoteJid;
+    if (directChat && !String(directChat).endsWith('@g.us')) raw.push(normalizeJid(directChat));
   }
 
   const expanded = new Set();
@@ -753,27 +763,35 @@ async function isSameChat(sock, left, right) {
 }
 
 module.exports.handleVVReact = async function handleVVReact(sock, updates = []) {
-  const { isEnabled, normalizeJid } = require('./vvreact');
-  for (const update of updates || []) {
+  const { isEnabledAny, normalizeJid } = require('./vvreact');
+  for (const update of reactionUpdates(updates)) {
+    let dedupeKey = null;
+    let processed = false;
     try {
       const reaction = update?.reaction;
       const targetKey = update?.key;
-      const reactionKey = reaction?.key;
+      const reactionKey = reaction?.key || update?.reactionKey || null;
       const emoji = reaction?.text;
-      if (!emoji || !targetKey?.id || !targetKey?.remoteJid || !reactionKey) continue;
+      if (!emoji || !targetKey?.id || !targetKey?.remoteJid) continue;
 
-      const { identities, ownJid, ownJids, isOwn } = await vvReactIdentities(sock, reactionKey, reaction);
+      const { identities, ownJid, ownJids, isOwn } = await vvReactIdentities(sock, reactionKey, reaction, targetKey);
       if (!identities.length) {
         console.warn('[VVREACT] No reactor identity on the reaction stanza');
         continue;
       }
 
-      const { isEnabledAny } = require('./vvreact');
-      const optedIn = isEnabledAny(identities);
-      if (!optedIn) {
+      if (!isEnabledAny(identities)) {
         console.warn('[VVREACT] No opt-in for reactor', identities.join(','));
         continue;
       }
+
+      const now = Date.now();
+      for (const [key, seenAt] of vvReactionSeen) {
+        if (now - seenAt > VVREACT_SEEN_TTL_MS) vvReactionSeen.delete(key);
+      }
+      dedupeKey = [targetKey.remoteJid, targetKey.id, emoji, reactionKey?.id || '', identities[0]].join('|');
+      if (vvReactionSeen.has(dedupeKey)) continue;
+      vvReactionSeen.set(dedupeKey, now);
 
       // Deliver to the phone-number form when we can resolve it; fall back to
       // the identity we already trust (own account, LID or PN JID).
@@ -840,15 +858,18 @@ module.exports.handleVVReact = async function handleVVReact(sock, updates = []) 
         console.warn('[VVREACT] Could not deliver the unlocked media');
         continue;
       }
+      processed = true;
       console.log('[VVREACT] Delivered unlocked view-once to', reactor);
 
       // Ask WhatsApp to remove the reaction stanza. Some clients/servers reject
       // deleting another participant's reaction; delivery is still successful.
-      if (reactionKey.id && reactionKey.remoteJid) {
+      if (reactionKey?.id && reactionKey?.remoteJid) {
         await sock.sendMessage(reactionKey.remoteJid, { delete: reactionKey }).catch(() => {});
       }
     } catch (error) {
       console.warn('[VVREACT]', error?.message || error);
+    } finally {
+      if (dedupeKey && !processed) vvReactionSeen.delete(dedupeKey);
     }
   }
 };

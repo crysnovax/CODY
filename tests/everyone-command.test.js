@@ -22,9 +22,10 @@ test('everyone always requires a real group-admin or bot-staff role', () => {
     assert.equal(canTag({ config: { status: { public: false } }, isOwner: true }), true);
 });
 
-test('private-mode router exception is explicit and leaves ordinary commands gated', () => {
-    assert.equal(everyone.allowInPrivateMode, true);
-    assert.equal(isPrivateModeExempt('everyone', everyone), true);
+test('everyone is owner-only and follows private mode without an exemption', () => {
+    assert.equal(everyone.ownerOnly, true);
+    assert.equal(everyone.allowInPrivateMode, undefined);
+    assert.equal(isPrivateModeExempt('everyone', everyone), false);
     assert.equal(isPrivateModeExempt('appeal', {}), true);
     assert.equal(isPrivateModeExempt('tagall', tagall), false);
 });
@@ -58,7 +59,7 @@ test('everyone sends the green group tag with participant mentions and the chose
         prefix: '/',
         reply: async text => replies.push(text),
         config: { status: { public: true } },
-        isAdmin: true,
+        isOwner: true,
         groupMeta
     });
 
@@ -90,7 +91,7 @@ test('everyone uses quoted text and denies ordinary members in private mode', as
 
     await everyone.execute(sock, m, {
         args: [], prefix: '!', reply: async text => replies.push(text),
-        config: { status: { public: true } }, isAdmin: true, groupMeta
+        config: { status: { public: true } }, isOwner: true, groupMeta
     });
     assert.equal(sent[0][1].contextInfo.groupMentions[0].groupSubject, 'Use this quoted message');
 
@@ -98,15 +99,15 @@ test('everyone uses quoted text and denies ordinary members in private mode', as
         args: ['Private'], prefix: '!', reply: async text => replies.push(text),
         config: { status: { public: false } }, groupMeta
     });
-    assert.match(replies[0], /Only group admins\/moderators or bot staff/);
+    assert.equal(replies.length, 0);
     assert.equal(sent.length, 1);
 
     await everyone.execute(sock, m, {
-        args: ['Admin announcement'], prefix: '!', reply: async text => replies.push(text),
-        config: { status: { public: false } }, isAdmin: true, groupMeta
+        args: ['Owner announcement'], prefix: '!', reply: async text => replies.push(text),
+        config: { status: { public: false } }, isOwner: true, groupMeta
     });
     assert.equal(sent.length, 2);
-    assert.equal(sent[1][1].contextInfo.groupMentions[0].groupSubject, 'Admin announcement');
+    assert.equal(sent[1][1].contextInfo.groupMentions[0].groupSubject, 'Owner announcement');
 });
 
 test('everyone prompts when neither text nor a text quote is available', async () => {
@@ -115,7 +116,7 @@ test('everyone prompts when neither text nor a text quote is available', async (
         isGroup: true, chat: '12036301234567890@g.us'
     }, {
         args: [], prefix: '/', reply: async text => replies.push(text),
-        config: { status: { public: true } }, isAdmin: true, groupMeta: { participants: [] }
+        config: { status: { public: true } }, isOwner: true, groupMeta: { participants: [] }
     });
     assert.match(replies[0], /Example: \/everyone hello/);
 });

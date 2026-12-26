@@ -9,7 +9,7 @@ module.exports = {
     reactions: { start: '⌨️', success: '📝' },
 
     execute: async (sock, m, { args, reply }) => {
-        const current = getVar('FAKE_TYPING', 'cmd');
+        const current = getVar('FAKE_TYPING', 'off');
         const currentMode = current === true || ['all', 'true', 'on'].includes(String(current).toLowerCase())
             ? 'all'
             : ['cmd', 'command', 'commands'].includes(String(current).toLowerCase()) ? 'cmd' : 'off';

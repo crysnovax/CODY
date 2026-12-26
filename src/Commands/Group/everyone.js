@@ -1,6 +1,6 @@
 'use strict';
 
-const { canTag, quotedText, sendGroupTag } = require('../../Plugin/groupTag');
+const { quotedText, sendGroupTag } = require('../../Plugin/groupTag');
 
 module.exports = {
     name: 'everyone',
@@ -8,23 +8,19 @@ module.exports = {
     desc: 'Post a green group tag using your text or a replied-to message',
     category: 'Group',
     groupOnly: true,
-    // Let the command apply its own mode-sensitive access rule. The command
-    // router otherwise silences all non-sudo commands while the bot is private.
-    allowInPrivateMode: true,
+    ownerOnly: true,
     usage: `${global.prefix ?? '.'}everyone <text> (or reply to a text message)`,
     reactions: { start: '👥', success: '📢', error: '❌' },
 
     execute: async (sock, m, {
         args = [], prefix = '.', reply,
-        config, getVar, isAdmin, isGroupAdmin, isOwner, isSudo, isDual, groupMeta
+        isOwner, isDual, groupMeta
     }) => {
         try {
             if (!m?.isGroup || !String(m?.chat || '').endsWith('@g.us')) {
                 return reply('ⓘ This command can only be used inside a group.');
             }
-            if (!canTag({ isAdmin, isGroupAdmin, isOwner, isSudo, isDual })) {
-                return reply(`ⓘ Only group admins/moderators or bot staff can use ${prefix}everyone.`);
-            }
+            if (!isOwner && !isDual) return;
 
             const text = (Array.isArray(args) ? args.join(' ') : String(args || '')).trim()
                 || quotedText(m);

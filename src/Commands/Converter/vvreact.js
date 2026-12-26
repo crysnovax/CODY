@@ -75,7 +75,7 @@ async function jidVariants(sock, jid) {
 
 module.exports = {
   name: 'vvreact',
-  alias: [],
+  alias: ['reactvv'],
   category: 'Converter',
   desc: 'Unlock a view-once message when you react to it with any emoji',
   reactions: { start: '👁️', success: '✅' },

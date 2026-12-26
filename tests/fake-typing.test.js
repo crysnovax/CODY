@@ -34,7 +34,7 @@ test('the bootstrap invokes the tested helper and defaults to the mode shown by 
     const root = path.resolve(__dirname, '..');
     const bootstrap = fs.readFileSync(path.join(root, '?.js'), 'utf8');
     const command = fs.readFileSync(path.join(root, 'src/Commands/Bot/Faketyping.js'), 'utf8');
-    assert.match(bootstrap, /getVar\('FAKE_TYPING', 'cmd'\)/);
+    assert.match(bootstrap, /getVar\('FAKE_TYPING', 'off'\)/);
     assert.match(bootstrap, /shouldFakeTyping\(typingMode, bodyCheck, resolvePrefix\(\), getCommand\)/);
-    assert.match(command, /getVar\('FAKE_TYPING', 'cmd'\)/);
+    assert.match(command, /getVar\('FAKE_TYPING', 'off'\)/);
 });

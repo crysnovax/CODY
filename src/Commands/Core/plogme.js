@@ -1580,7 +1580,8 @@ const PLOGME_AI_MODELS = Object.freeze([
     { name: 'Grok-4', path: '/ai/grok-4', field: 'prompt' },
     { name: 'GPT-5', path: '/ai/gpt-5', field: 'text' },
     { name: 'DeepSeek Chat', path: '/ai/deepseekchat', field: 'prompt' },
-    { name: 'ChatGPT', path: '/ai/chatgpt', field: 'text' }
+    { name: 'ChatGPT', path: '/ai/chatgpt', field: 'text' },
+    { name: 'ChatPro', path: '/ai/chatpro', field: 'prompt' }
 ]);
 
 function extractAIText(data, status) {
