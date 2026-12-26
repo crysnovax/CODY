@@ -2,7 +2,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates } = require('../../Plugin/identityUtils');
@@ -322,7 +322,7 @@ module.exports.handleAntiTag = async function(sock, m) {
                 mentions: [sender]
             }, { quoted: m });
 
-            await tkick(sock, group, sender, durMs, 'mass tagging (antitag)', { silent: isModerationSilent(group, 'antitag') });
+            await tkick(sock, group, sender, durMs, 'mass tagging (antitag)', moderationDeliveryOptions(group, 'antitag'));
         }
 
         console.log(`[ANTI TAG] ${action} → ${sender.split('@')[0]} | ${triggerReason}`);

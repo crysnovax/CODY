@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { identityVariants, normalizeJid, participantJids, resolvePhoneJid, isPhoneJid } = require('./identityUtils');
 const { stripBotMarkerDeep, stripQuotedDeep } = require('./antiText');
-const { isModerationEnabled, isModerationSilent, sendModerationNotice, formatModerationOutputHelp } = require('./moderationControl');
+const { isModerationEnabled, moderationDeliveryOptions, sendModerationNotice, formatModerationOutputHelp } = require('./moderationControl');
 const { isAntiPermitted } = require('./antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('./adminwatch');
 
@@ -197,9 +197,7 @@ function createAntiMessageModeration({
                 const { parseTime, tkick } = require('./tkick');
                 const duration = parseTime(config.tkickDuration || '5m') || 5 * 60 * 1000;
                 await sendNotice(`${mention} was temporarily removed for ${violationLabel}.${deletionNote}`);
-                await tkick(sock, m.chat, senderJid, duration, `Anti ${label}`, {
-                    silent: isModerationSilent(m.chat, command),
-                });
+                await tkick(sock, m.chat, senderJid, duration, `Anti ${label}`, moderationDeliveryOptions(m.chat, command));
                 logAction('tkick');
                 return true;
             }

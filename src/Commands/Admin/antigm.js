@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, findMatchingParticipant } = require('../../Plugin/identityUtils');
@@ -236,7 +236,7 @@ module.exports.handleAntiGM = async function(sock, m, mek) {
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'status mention (antigm)', { silent: isModerationSilent(group, 'antigm') });
+            await tkick(sock, group, sender, durMs, 'status mention (antigm)', moderationDeliveryOptions(group, 'antigm'));
         }
 
         console.log(`[ANTIGM] ${action} → ${sender.split('@')[0]} | status mention`);

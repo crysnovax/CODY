@@ -10,7 +10,7 @@ const {
 
 const { unwrap: unwrapViewOnceContainer } = require('../src/Plugin/viewOnce');
 const { recoverMessageByKey } = require('../src/Plugin/messageRecovery');
-const { normalizeMediaMessage } = require('../src/Utils/media-message');
+const { normalizeMediaMessage, getAnyMessageMedia, downloadQuotedMedia, downloadMessageMedia } = require('../src/Utils/media-message');
 const smsg = async (sock, m, store) => {
     if (!m) return m
     let hasCanonicalRootMedia = false
@@ -154,7 +154,12 @@ const smsg = async (sock, m, store) => {
             // This is especially important for newer WhatsApp clients, which
             // send direct media with `viewOnce: true` instead of a
             // viewOnceMessageV2 wrapper.
-            m.quoted.download = () => sock.downloadMediaMessage(vM)
+            const quotedDownload = () => downloadQuotedMedia(sock, m.quoted, {
+                store: store || global.__codyMessageStore,
+                requestEnvelope: m,
+            });
+            quotedDownload.__codyMediaDownload = true;
+            m.quoted.download = quotedDownload
 
             // Canonicalize quoted interactive media at serialization time so
             // all downstream handlers receive imageMessage/videoMessage.
@@ -162,11 +167,16 @@ const smsg = async (sock, m, store) => {
         }
     }
     
-    if (!hasCanonicalRootMedia && m.msg && (m.msg.url || m.msg.directPath || m.msg.mediaKey || m.msg.viewOnce)) {
+    if (!hasCanonicalRootMedia && m.msg && (m.msg.url || m.msg.directPath || m.msg.mediaKey || m.msg.viewOnce || getAnyMessageMedia(m))) {
         // Keep the full WebMessageInfo so media re-upload can use its key.
         // Newer WhatsApp clients may expose direct view-once media with only
         // viewOnce=true at the top level instead of a wrapper object.
-        m.download = () => sock.downloadMediaMessage(m)
+        const rootDownload = () => downloadQuotedMedia(sock, m, {
+            store: store || global.__codyMessageStore,
+            requestEnvelope: m,
+        });
+        rootDownload.__codyMediaDownload = true;
+        m.download = rootDownload
     }
     
     // Final safe text fallback

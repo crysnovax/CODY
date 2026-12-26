@@ -1,7 +1,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -283,7 +283,7 @@ module.exports.handleAntiWord = async function(sock, m, mek) {
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'banned word (antiword)', { silent: isModerationSilent(group, 'antiword') });
+            await tkick(sock, group, sender, durMs, 'banned word (antiword)', moderationDeliveryOptions(group, 'antiword'));
         }
     } catch (err) {
         console.error('[ANTIWORD ERROR]', err.message);

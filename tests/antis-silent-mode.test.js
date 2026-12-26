@@ -170,8 +170,8 @@ test('the message router consumes -s as a per-system mode switch', async () => {
         message.message = { conversation: '.antiword add -s' };
         message.text = '.antiword add -s';
         await handleMessage(socket, message, {});
-        assert.deepEqual(antiwordArgs, ['add', '-s']);
-        assert.equal(control.isModerationSilent(GROUP, 'antiword'), false);
+        assert.deepEqual(antiwordArgs, ['add']);
+        assert.equal(control.isModerationSilent(GROUP, 'antiword'), true);
     } finally {
         restoreGroup(GROUP, before);
         if (previousPublicMode === undefined) configManager.delVar('PUBLIC_MODE');

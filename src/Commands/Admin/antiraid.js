@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeJid } = require('../../Plugin/identityUtils');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
-const { isModerationSilent, sendModerationNotice, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationSilent, getModerationMode, sendModerationNotice, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const DB_PATH = path.join(process.cwd(), 'database', 'antiraid.json');
 const timers = new Map();
 function readDB() {
@@ -39,7 +39,7 @@ function isApprovalOn(metadata) {
     const value = metadata?.joinApprovalMode ?? metadata?.joinApproval?.enabled ?? metadata?.join_approval_mode;
     return value === true || value === 'on' || value === 'enabled';
 }
-function scheduleRestore(sock, group, restoreAt, silent = false) {
+function scheduleRestore(sock, group, restoreAt, mode = 'print') {
     if (timers.has(group)) clearTimeout(timers.get(group));
     const wait = Math.max(0, restoreAt - Date.now());
     const timer = setTimeout(async () => {
@@ -52,9 +52,10 @@ function scheduleRestore(sock, group, restoreAt, silent = false) {
             cfg.approvalChangedByRaid = false;
             cfg.approvalUntil = 0;
             cfg.approvalSilent = false;
+            cfg.approvalMode = 'print';
             writeDB(db);
-            if (!silent) {
-                await sendModerationNotice(sock, group, 'antiraid', { text: 'Anti-raid temporary join approval has ended.' }).catch(() => {});
+            if (mode !== 'none') {
+                await sendModerationNotice(sock, group, 'antiraid', { text: 'Anti-raid temporary join approval has ended.' }, { modeOverride: mode }).catch(() => {});
             }
         } catch (error) {
             console.error('[ANTIRAID RESTORE ERROR]', error?.stack || error?.message || error);
@@ -73,11 +74,12 @@ async function restoreTemporaryApprovals(sock) {
                 cfg.approvalChangedByRaid = false;
                 cfg.approvalUntil = 0;
                 cfg.approvalSilent = false;
+                cfg.approvalMode = 'print';
                 writeDB(db);
             } catch (error) {
                 console.error('[ANTIRAID RESTORE ERROR]', error?.message || error);
             }
-        } else scheduleRestore(sock, group, cfg.approvalUntil, Boolean(cfg.approvalSilent));
+        } else scheduleRestore(sock, group, cfg.approvalUntil, cfg.approvalMode || (cfg.approvalSilent ? 'none' : 'print'));
     }
 }
 function cancelApprovalRestore(group) {
@@ -90,6 +92,7 @@ function cancelApprovalRestore(group) {
     config.approvalChangedByRaid = false;
     config.approvalUntil = 0;
     config.approvalSilent = false;
+    config.approvalMode = 'print';
     writeDB(db);
     return true;
 }
@@ -116,15 +119,17 @@ async function activateRaidResponse(sock, group, config, db) {
         config.approvalChangedByRaid = !wasEnabled;
         config.approvalUntil = wasEnabled ? 0 : now + config.cooldownMs;
         config.approvalSilent = !wasEnabled && isModerationSilent(group, 'antiraid');
+        config.approvalMode = !wasEnabled ? getModerationMode(group, 'antiraid') : 'print';
         try {
             if (!wasEnabled) await sock.groupJoinApprovalMode(group, 'on');
             config.lastActionError = '';
             writeDB(db);
-            if (!wasEnabled) scheduleRestore(sock, group, config.approvalUntil, config.approvalSilent);
+            if (!wasEnabled) scheduleRestore(sock, group, config.approvalUntil, config.approvalMode);
         } catch (error) {
             config.approvalChangedByRaid = false;
             config.approvalUntil = 0;
             config.approvalSilent = false;
+            config.approvalMode = 'print';
             config.lastActionError = String(error?.message || error).slice(0, 160);
             writeDB(db);
             console.error('[ANTIRAID APPROVAL ERROR]', error?.stack || error?.message || error);

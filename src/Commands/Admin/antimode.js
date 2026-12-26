@@ -1,6 +1,6 @@
 'use strict';
 
-const { isModerationSilent, setModerationSilent, read } = require('../../Plugin/moderationControl');
+const { isModerationSilent, setModerationMode, read } = require('../../Plugin/moderationControl');
 
 module.exports = {
     name: 'antimode',
@@ -10,8 +10,8 @@ module.exports = {
     groupOnly: true,
     adminOnly: true,
     execute: async (sock, m, { args = [], reply, prefix = '.' }) => {
-        const mode = String(args[0] || 'status').toLowerCase();
-        if (mode === 'status') {
+        const input = String(args[0] || 'status').toLowerCase();
+        if (input === 'status') {
             const config = read()[m.chat] || {};
             const individuallySilent = Object.entries(config.silentFeatures || {})
                 .filter(([, enabled]) => enabled === true)
@@ -23,13 +23,16 @@ module.exports = {
                 `Group-wide commands: ${prefix}antimode silent | print | status\n` +
                 `Per-system commands (flag first): add -s or -p to a supported anti command, e.g. ${prefix}antilink -s | -p`);
         }
-        if (!['silent', 'print'].includes(mode)) {
+        let mode = null;
+        if (['-s', 'secret', 'stealth'].includes(input)) mode = 'secret';
+        else if (['-p', 'print'].includes(input)) mode = 'print';
+        else if (['-n', 'none', '-silent', 'silent'].includes(input)) mode = 'none';
+        if (!mode) {
             return reply(`Usage: ${prefix}antimode silent | print | status`);
         }
-        const silent = mode === 'silent';
-        setModerationSilent(m.chat, silent);
-        return reply(silent
-            ? 'All group moderation notices are now SILENT. Individual anti-system settings are unchanged.'
-            : 'Group-wide silence is now off (PRINT). Individually silent anti-systems remain silent.');
+        setModerationMode(m.chat, mode);
+        return reply(mode === 'print'
+            ? 'Group-wide silence is now off (PRINT). Individually silent anti-systems remain silent.'
+            : 'All group moderation notices are now SILENT. Individual anti-system settings are unchanged.');
     },
 };

@@ -1,5 +1,8 @@
 'use strict';
 
+const { recoverMessageByKey } = require('../Plugin/messageRecovery');
+const { mediaPayloadScore } = require('../Plugin/messageCache');
+
 // Keep message-type compatibility in one place. Add future WhatsApp media
 // wrappers here instead of teaching every command their serialized shape.
 const MESSAGE_MEDIA_KEYS = Object.freeze({
@@ -8,10 +11,29 @@ const MESSAGE_MEDIA_KEYS = Object.freeze({
     videoMessage: 'video',
     ptvMessage: 'video',
 });
+const ANY_MEDIA_KEYS = Object.freeze({
+    imageMessage: ['image', 'imageMessage'],
+    instantImageMessage: ['image', 'imageMessage'],
+    videoMessage: ['video', 'videoMessage'],
+    ptvMessage: ['video', 'videoMessage'],
+    gifMessage: ['video', 'videoMessage'],
+    stickerMessage: ['sticker', 'stickerMessage'],
+    audioMessage: ['audio', 'audioMessage'],
+    documentMessage: ['document', 'documentMessage'],
+});
+const HEADER_MEDIA_KEYS = Object.freeze({
+    image: ['image', 'imageMessage'],
+    video: ['video', 'videoMessage'],
+    gif: ['video', 'videoMessage'],
+    sticker: ['sticker', 'stickerMessage'],
+    audio: ['audio', 'audioMessage'],
+    document: ['document', 'documentMessage'],
+});
 const SKIP_KEYS = new Set([
     'contextInfo', 'quotedMessage', 'quoted', 'externalAdReply', 'thumbnail',
     'jpegThumbnail', 'imageThumbnail', 'videoThumbnail', 'thumbnailDirectPath',
 ]);
+const pendingResends = new Map();
 
 function contentRoots(value) {
     if (!value || typeof value !== 'object') return [];
@@ -26,15 +48,10 @@ function mediaKindFromMime(mime) {
     const normalized = String(mime || '').split(';')[0].trim().toLowerCase();
     if (normalized.startsWith('image/')) return 'image';
     if (normalized.startsWith('video/')) return 'video';
+    if (normalized.startsWith('audio/')) return 'audio';
     return null;
 }
 
-/**
- * Find the actual image/video payload in a serialized WhatsApp message or a
- * quoted-message object. We inspect content wrappers (including
- * interactiveMessage.header), but never contextInfo/quotedMessage or preview
- * thumbnails, which avoids treating somebody else's quoted media as new media.
- */
 function isStickerMessage(value) {
     if (!value || typeof value !== 'object') return false;
     const type = String(value.mtype || value.type || '');
@@ -46,8 +63,6 @@ function isStickerMessage(value) {
 
 function getMessageMedia(value, requestedKind, seen = new WeakSet()) {
     if (requestedKind && !['image', 'video'].includes(requestedKind)) return null;
-    // Stickers use image/webp, so the MIME fallback must never promote them to
-    // imageMessage. Commands such as setcmd dispatch on mtype === 'stickerMessage'.
     if (isStickerMessage(value)) return null;
 
     function visit(node, parentKey = '', depth = 0) {
@@ -81,8 +96,6 @@ function getMessageMedia(value, requestedKind, seen = new WeakSet()) {
             if (found) return found;
         }
 
-        // Some parsers expose only the media MIME on the quoted object rather
-        // than the original imageMessage/videoMessage key.
         const ownMimeKind = mediaKindFromMime(node.mimetype || node.mimeType || node.mime_type);
         if (ownMimeKind && (!requestedKind || requestedKind === ownMimeKind) &&
             (node.mediaKey || node.directPath || node.url || node.fileLength || node.stream)) {
@@ -104,12 +117,55 @@ function getMessageMedia(value, requestedKind, seen = new WeakSet()) {
     return null;
 }
 
+function getAnyMessageMedia(value, seen = new WeakSet()) {
+    const sticker = isStickerMessage(value);
+
+    function visit(node, parentKey = '', depth = 0) {
+        if (!node || typeof node !== 'object' || Buffer.isBuffer(node) || depth > 24 || seen.has(node)) return null;
+        seen.add(node);
+
+        for (const [key, child] of Object.entries(node)) {
+            if (SKIP_KEYS.has(key) || !child || typeof child !== 'object') continue;
+            const mapped = ANY_MEDIA_KEYS[key] || (parentKey === 'header' ? HEADER_MEDIA_KEYS[key] : null);
+            if (mapped) {
+                return {
+                    kind: mapped[0],
+                    messageType: mapped[1],
+                    media: child,
+                    container: node,
+                    mimetype: child.mimetype || child.mimeType || child.mime_type || null,
+                };
+            }
+            const found = visit(child, key, depth + 1);
+            if (found) return found;
+        }
+
+        const mime = node.mimetype || node.mimeType || node.mime_type;
+        const normalizedMime = String(mime || '').split(';')[0].trim().toLowerCase();
+        let kind = mediaKindFromMime(mime);
+        if (kind === 'image' && sticker && (normalizedMime === 'image/webp' || node.stickerMessage)) kind = 'sticker';
+        if (node.fileName && !kind) kind = 'document';
+        if (kind && (node.mediaKey || node.directPath || node.url || node.fileLength || node.stream)) {
+            const type = kind === 'image' ? 'imageMessage'
+                : kind === 'video' ? 'videoMessage'
+                    : kind === 'audio' ? 'audioMessage'
+                        : kind === 'sticker' ? 'stickerMessage'
+                            : 'documentMessage';
+            return { kind, messageType: type, media: node, container: node, mimetype: mime || null };
+        }
+        return null;
+    }
+
+    for (const root of contentRoots(value)) {
+        const result = visit(root);
+        if (result) return result;
+    }
+    return null;
+}
+
 function isImageMessage(value) { return Boolean(getMessageMedia(value, 'image')); }
 function isVideoMessage(value) { return Boolean(getMessageMedia(value, 'video')); }
 
-// Legacy commands expect mtype/msg/download to describe the actual media
-// message. Present that canonical view for every wrapper, including
-// interactiveMessage, while keeping the original object and envelope intact.
 function normalizeMediaMessage(target, sock) {
     const descriptor = getMessageMedia(target);
     if (!descriptor) return target;
@@ -159,90 +215,318 @@ async function streamToBuffer(stream) {
     return Buffer.concat(chunks);
 }
 
-// WhatsApp contact-card/view-once unlock messages can carry the real media in
-// interactiveMessage.header. Baileys' envelope downloader only accepts a
-// canonical top-level imageMessage/videoMessage, so give it that shape while
-// keeping the original target available for the other fallbacks.
 function mediaDownloadEnvelope(target, descriptor) {
-    const envelope = target?.fakeObj?.message
+    let envelope = target?.fakeObj?.message
         ? target.fakeObj
         : (target?.message && target?.key ? target : null);
+    if (!envelope && target?.msg && target?.key && descriptor?.media) {
+        envelope = { key: target.key, message: { [descriptor.messageType]: descriptor.media } };
+    }
     if (!envelope || !descriptor?.media) return envelope;
 
     const message = envelope.message || {};
-    if (!message.interactiveMessage) return envelope;
+    if (message.interactiveMessage) {
+        return {
+            ...envelope,
+            message: { [descriptor.messageType]: descriptor.media },
+        };
+    }
+    return envelope;
+}
 
+function hasDownloadablePath(descriptor) {
+    const media = descriptor?.media;
+    return Boolean(media && media.mediaKey && (media.url || media.directPath));
+}
+
+function envelopeDescriptor(envelope) {
+    return getAnyMessageMedia(envelope);
+}
+
+function richestEnvelope(candidates) {
+    let best = null;
+    let bestScore = -1;
+    for (const candidate of candidates) {
+        if (!candidate || !envelopeDescriptor(candidate)) continue;
+        const score = mediaPayloadScore(candidate.message || candidate);
+        if (score > bestScore) {
+            best = candidate;
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
+function mediaKeyOf(target, envelope) {
+    const key = target?.key || target?.fakeObj?.key || envelope?.key || {};
+    const id = key.id || target?.id;
+    if (!id) return null;
+    const remoteJid = key.remoteJid || target?.chat || envelope?.key?.remoteJid;
+    if (!remoteJid) return null;
+    const participant = key.participant || target?.sender || envelope?.key?.participant;
     return {
-        ...envelope,
-        message: { [descriptor.messageType]: descriptor.media },
+        ...key,
+        id,
+        remoteJid,
+        ...(participant ? { participant } : {}),
     };
 }
 
-/** Download media from a quoted-parser object or a full WebMessageInfo. */
-async function downloadMessageMedia(sock, target, descriptor = getMessageMedia(target), skipTargetDownload = false) {
-    if (!descriptor) throw new Error('No supported image or video payload found');
+async function recoverOriginalEnvelope(sock, target, descriptor, requestEnvelope, store) {
+    const activeStore = store || sock?.store || global.__codyMessageStore;
+    const key = mediaKeyOf(target, requestEnvelope);
+    const remoteJids = [...new Set([
+        key?.remoteJid,
+        target?.chat,
+        target?.key?.remoteJid,
+        target?.fakeObj?.key?.remoteJid,
+        requestEnvelope?.key?.remoteJid,
+        requestEnvelope?.chat,
+    ].filter(Boolean))];
 
-    // Prefer the parser's method when present; it may know how to recover its
-    // underlying WebMessageInfo and refresh expired media URLs.
-    if (!skipTargetDownload && typeof target?.download === 'function') {
+    const candidates = [];
+    const add = value => {
+        if (!value) return;
+        const envelope = value.key && value.message ? value : null;
+        if (envelope && envelopeDescriptor(envelope)) candidates.push(envelope);
+    };
+    add(requestEnvelope);
+    add(target?.fakeObj);
+    add(target?.message && target?.key ? target : null);
+
+    const recover = async () => {
+        if (key?.id) {
+            try {
+                const recovered = await recoverMessageByKey({
+                    store: activeStore,
+                    sock,
+                    remoteJids,
+                    id: key.id,
+                });
+                add(recovered);
+            } catch {}
+        }
+        return richestEnvelope(candidates);
+    };
+
+    let best = await recover();
+    if (best && hasDownloadablePath(envelopeDescriptor(best))) return best;
+
+    if (!key?.id || typeof sock?.requestPlaceholderResend !== 'function') return best;
+
+    const now = Date.now();
+    for (const [id, requestedAt] of pendingResends) {
+        if (now - requestedAt > 20_000) pendingResends.delete(id);
+    }
+    if (pendingResends.has(key.id)) return best;
+    pendingResends.set(key.id, now);
+
+    let onUpdate;
+    let timer;
+    let resolveResponse;
+    const response = new Promise(resolve => { resolveResponse = resolve; });
+    const check = async () => {
+        const recovered = await recover();
+        if (recovered && hasDownloadablePath(envelopeDescriptor(recovered))) {
+            resolveResponse(recovered);
+        }
+    };
+    onUpdate = event => {
         try {
-            const buffer = await target.download();
-            if (buffer?.length) return Buffer.from(buffer);
+            for (const message of event?.messages || []) add(message);
+            for (const entry of event?.updates || []) {
+                if (!entry?.key || !entry?.update?.message) continue;
+                add({
+                    key: entry.key,
+                    message: entry.update.message,
+                    ...(entry.update.messageTimestamp ? { messageTimestamp: entry.update.messageTimestamp } : {}),
+                });
+            }
         } catch {}
+        void check();
+    };
+    sock.ev?.on?.('messages.upsert', onUpdate);
+    sock.ev?.on?.('messages.update', onUpdate);
+    timer = setTimeout(() => resolveResponse(null), 15_000);
+
+    try {
+        const resendKey = {
+            remoteJid: key.remoteJid,
+            id: key.id,
+            fromMe: Boolean(key.fromMe),
+            ...(key.participant ? { participant: key.participant } : {}),
+        };
+        await sock.requestPlaceholderResend(resendKey, {
+            key: resendKey,
+            messageTimestamp: requestEnvelope?.messageTimestamp || target?.messageTimestamp,
+            participant: requestEnvelope?.participant || target?.participant,
+        });
+        const immediate = await recover();
+        if (immediate && hasDownloadablePath(envelopeDescriptor(immediate))) return immediate;
+        const waited = await response;
+        if (waited) return waited;
+    } catch {
+        return await recover();
+    } finally {
+        clearTimeout(timer);
+        pendingResends.delete(key.id);
+        sock.ev?.off?.('messages.upsert', onUpdate);
+        sock.ev?.off?.('messages.update', onUpdate);
+        sock.ev?.removeListener?.('messages.upsert', onUpdate);
+        sock.ev?.removeListener?.('messages.update', onUpdate);
     }
 
-    const envelope = mediaDownloadEnvelope(target, descriptor);
-    if (typeof sock?.downloadMediaMessage === 'function' && envelope) {
+    return await recover();
+}
+
+async function downloadEnvelope(sock, envelope, fallbackDescriptor) {
+    const descriptor = envelopeDescriptor(envelope) || getAnyMessageMedia(envelope) || fallbackDescriptor;
+    if (!descriptor) return null;
+    let downloadTarget = envelope;
+    if (envelope?.message?.interactiveMessage && descriptor.media && descriptor.messageType) {
+        downloadTarget = {
+            ...envelope,
+            message: { [descriptor.messageType]: descriptor.media },
+        };
+    }
+    const errors = [];
+    let attempted = false;
+
+    if (typeof sock?.downloadMediaMessage === 'function' && downloadTarget) {
+        attempted = true;
         try {
-            const buffer = await sock.downloadMediaMessage(envelope, 'buffer');
+            const buffer = await sock.downloadMediaMessage(downloadTarget, 'buffer');
             if (buffer?.length) return Buffer.from(buffer);
-        } catch {}
+        } catch (error) {
+            errors.push(error);
+        }
     }
 
-    // plogme exposes the same transport helpers used by the view-once command.
     let plogme;
     try {
         plogme = require('gitplog');
     } catch {}
 
-    if (typeof plogme?.downloadMediaMessage === 'function' && envelope) {
+    if (typeof plogme?.downloadMediaMessage === 'function' && downloadTarget) {
+        attempted = true;
         try {
-            const buffer = await plogme.downloadMediaMessage(envelope, 'buffer', undefined, {
+            const buffer = await plogme.downloadMediaMessage(downloadTarget, 'buffer', undefined, {
                 logger: console,
                 reuploadRequest: typeof sock?.updateMediaMessage === 'function'
                     ? message => sock.updateMediaMessage(message)
                     : undefined,
             });
             if (buffer?.length) return Buffer.from(buffer);
-        } catch {}
+        } catch (error) {
+            errors.push(error);
+        }
     }
 
     if (typeof plogme?.downloadContentFromMessage === 'function') {
+        attempted = true;
         try {
-            const protocolType = descriptor.messageType === 'documentMessage'
-                ? 'document'
-                : descriptor.kind;
+            const protocolType = descriptor.kind === 'document' ? 'document' : descriptor.kind;
             const buffer = await streamToBuffer(
                 await plogme.downloadContentFromMessage(descriptor.media, protocolType)
             );
             if (buffer?.length) return buffer;
         } catch (error) {
-            throw new Error(`Unable to download ${descriptor.kind} media: ${error.message || error}`);
+            errors.push(error);
         }
     }
 
-    throw new Error(`No media downloader is available for ${descriptor.kind} media`);
+    if (!attempted) {
+        throw new Error(`No media downloader is available for ${descriptor.kind} media`);
+    }
+    const error = errors[errors.length - 1];
+    throw new Error(`Unable to download ${descriptor.kind} media: ${error?.message || error || 'no media path found'}`);
+}
+
+async function downloadMediaWithRecovery(sock, target, descriptor, skipTargetDownload, context = {}) {
+    descriptor = descriptor || getAnyMessageMedia(target);
+    if (!descriptor) throw new Error('No supported media payload found');
+
+    if (!skipTargetDownload && typeof target?.download === 'function' && !target.download.__codyMediaDownload) {
+        try {
+            const buffer = await target.download();
+            if (buffer?.length) return Buffer.from(buffer);
+        } catch {}
+    }
+
+    const store = context.store || sock?.store || global.__codyMessageStore;
+    const current = mediaDownloadEnvelope(target, descriptor)
+        || (target?.key && target?.message ? target : null);
+    const envelopes = [];
+    const addUnique = envelope => {
+        if (envelope && !envelopes.includes(envelope)) envelopes.push(envelope);
+    };
+    addUnique(current);
+    let recoveryAttempted = false;
+
+    if (!current || !hasDownloadablePath(envelopeDescriptor(current) || descriptor)) {
+        recoveryAttempted = true;
+        const recovered = await recoverOriginalEnvelope(
+            sock, target, descriptor, context.requestEnvelope || current || target, store
+        ).catch(() => null);
+        addUnique(recovered);
+    }
+
+    let lastError;
+    for (const envelope of envelopes) {
+        try {
+            const buffer = await downloadEnvelope(sock, envelope, descriptor);
+            if (buffer?.length) return buffer;
+        } catch (error) {
+            lastError = error;
+        }
+    }
+
+    if (!recoveryAttempted) {
+        recoveryAttempted = true;
+        const recovered = await recoverOriginalEnvelope(
+            sock, target, descriptor, context.requestEnvelope || current || target, store
+        ).catch(() => null);
+        if (recovered && !envelopes.includes(recovered)) {
+            try {
+                const buffer = await downloadEnvelope(sock, recovered, descriptor);
+                if (buffer?.length) return buffer;
+            } catch (error) {
+                lastError = error;
+            }
+        }
+    }
+
+    throw lastError || new Error(`Unable to download ${descriptor.kind} media: no media path found`);
+}
+
+async function downloadMessageMedia(sock, target, descriptor = getAnyMessageMedia(target), skipTargetDownload = false) {
+    return downloadMediaWithRecovery(sock, target, descriptor, skipTargetDownload);
+}
+
+async function downloadQuotedMedia(sock, target, context = {}) {
+    if (!target) throw new Error('No supported media payload found');
+    const descriptor = getAnyMessageMedia(target);
+    if (!descriptor) {
+        if (typeof target.download === 'function' && !target.download.__codyMediaDownload) {
+            return target.download();
+        }
+        throw new Error('No supported media payload found');
+    }
+    const fn = () => downloadMediaWithRecovery(sock, target, descriptor, true, context);
+    return fn();
 }
 
 module.exports = {
     MESSAGE_MEDIA_KEYS,
     mediaKindFromMime,
     getMessageMedia,
+    getAnyMessageMedia,
     isImageMessage,
     isVideoMessage,
     normalizeQuotedMedia,
     normalizeMediaMessage,
     normalizeQuotedMediaMessage,
     downloadMessageMedia,
+    downloadQuotedMedia,
     mediaDownloadEnvelope,
 };

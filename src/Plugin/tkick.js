@@ -139,7 +139,13 @@ async function scheduleReAdd(sock, group, user) {
     if (timers.has(key)) clearTimeout(timers.get(key));
 
     timers.set(key, setTimeout(async () => {
-        const silent = Boolean(kicks[group]?.[user]?.silent);
+        const entry = kicks[group]?.[user] || {};
+        const mode = entry.mode || (entry.silent ? 'none' : 'print');
+        const { sendModerationNotice } = require('./moderationControl');
+        const notify = text => sendModerationNotice(sock, group, 'tkick', { text, mentions: [user] }, {
+            modeOverride: mode,
+            flaggedJids: [user],
+        }).catch(() => {});
         const added = await reAdd(sock, group, user);
         if (!added) {
             // Direct add not confirmed — most likely privacy settings block it.
@@ -147,11 +153,8 @@ async function scheduleReAdd(sock, group, user) {
             const invited = await sendInviteFallback(sock, group, user);
             if (invited) {
                 try {
-                    if (!silent) {
-                        await sock.sendMessage(group, {
-                            text: `ᯤ @${user.split('@')[0]} couldn't be added back automatically — invite sent instead.`,
-                            mentions: [user]
-                        });
+                    if (mode !== 'none') {
+                        await notify(`ᯤ @${user.split('@')[0]} couldn't be added back automatically — invite sent instead.`);
                     }
                 } catch {}
                 cleanup(group, user);
@@ -162,12 +165,9 @@ async function scheduleReAdd(sock, group, user) {
             scheduleReAdd(sock, group, user);
             return;
         }
-        if (!silent) {
+        if (mode !== 'none') {
             try {
-                await sock.sendMessage(group, {
-                    text: `ᯤ @${user.split('@')[0]} auto re-added after the temp kick`,
-                    mentions: [user]
-                });
+                await notify(`ᯤ @${user.split('@')[0]} auto re-added after the temp kick`);
             } catch {}
         }
         cleanup(group, user);
@@ -180,7 +180,13 @@ async function tkick(sock, group, user, ms, reason = 'Temp kick', options = {}) 
     if (!ms || ms <= 0) ms = 5 * 60 * 1000; // default 5 minutes
 
     kicks[group] = kicks[group] || {};
-    kicks[group][user] = { until: Date.now() + ms, reason, time: Date.now(), silent: Boolean(options.silent) };
+    kicks[group][user] = {
+        until: Date.now() + ms,
+        reason,
+        time: Date.now(),
+        silent: Boolean(options.silent),
+        mode: options.mode || (options.silent ? 'none' : 'print'),
+    };
     saveKicks();
 
     try {

@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { isFromMeMessage, stripBotMarker, stripQuotedDeep } = require('../../Plugin/antiText');
 const { isViewOnce, unwrap: unwrapViewOnce } = require('../../Plugin/viewOnce');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, isAdminParticipant } = require('../../Plugin/identityUtils');
@@ -632,7 +632,7 @@ module.exports.handleAntiLink = async function(sock, m, mek) {
                 mentions: [sender]
             }, { quoted: mek || m }).catch(() => {});
 
-            await tkick(sock, group, sender, durMs, 'sent a link (antilink)', { silent: isModerationSilent(group, 'antilink') });
+            await tkick(sock, group, sender, durMs, 'sent a link (antilink)', moderationDeliveryOptions(group, 'antilink'));
         }
 
         try {

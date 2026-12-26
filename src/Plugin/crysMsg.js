@@ -5,7 +5,7 @@ const { normalizePoolcardButton, normalizePoolcardButtonMessage } = require('./p
 const { isAllAdminEnabled, hasAllAdminAccess, isAllAdminCommandBlocked, canManageAllAdmin } = require('./allAdminAccess');
 const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } = require('./identityUtils');
 const executionToggle = require('./executionToggle');
-const { setModerationSilent, isModerationSilent } = require('./moderationControl');
+const { setModerationMode, isModerationSilent } = require('./moderationControl');
 const { normalizeQuotedMediaMessage } = require('../Utils/media-message');
 const { withRichTableResponse } = require('../Utils/rich-table-response');
 const chalk = require('chalk');
@@ -516,17 +516,49 @@ const handleMessage = async (sock, m, store) => {
         try {
             let skipCommandExecution = false;
             if (m.isGroup && SILENT_MODE_COMMANDS.has(cmd.name) && cmd.name !== 'antimode') {
-                let silentMode = null;
-                const firstArg = String(args[0] || '').toLowerCase();
-                if (['-silent', '-s', 'silent', 's'].includes(firstArg)) silentMode = true;
-                else if (['-print', '-p', 'print'].includes(firstArg)) silentMode = false;
-                if (silentMode !== null) {
-                    setModerationSilent(m.chat, silentMode, cmd.name);
-                    args = args.slice(1);
+                const flagModes = {
+                    '-s': 'secret', '-secret': 'secret',
+                    '-p': 'print', '-print': 'print',
+                    '-n': 'none', '-none': 'none', '-silent': 'none',
+                };
+                let mode = null;
+                let stripped = false;
+                if (args.length) {
+                    const filtered = [];
+                    for (const arg of args) {
+                        const mapped = flagModes[String(arg || '').toLowerCase()];
+                        if (mapped) {
+                            if (mode === null) mode = mapped;
+                            stripped = true;
+                        } else {
+                            filtered.push(arg);
+                        }
+                    }
+                    if (mode !== null) {
+                        args = filtered;
+                    } else {
+                        const firstArg = String(args[0] || '').toLowerCase();
+                        if (['secret', 's'].includes(firstArg)) {
+                            mode = 'secret';
+                            args = args.slice(1);
+                            stripped = true;
+                        } else if (['none', 'n', 'silent'].includes(firstArg)) {
+                            mode = 'none';
+                            args = args.slice(1);
+                            stripped = true;
+                        } else if (['print', 'p'].includes(firstArg)) {
+                            mode = 'print';
+                            args = args.slice(1);
+                            stripped = true;
+                        }
+                    }
+                }
+                if (stripped && mode !== null) {
+                    setModerationMode(m.chat, mode, cmd.name);
                     text = args.join(' ');
                     if (!args.length) {
                         const effective = isModerationSilent(m.chat, cmd.name);
-                        await reply(`${cmd.name} moderation output is ${effective ? 'SILENT' : 'PRINT'}${silentMode && !effective ? ' (group-wide mode is set to print)' : ''}.`);
+                        await reply(`${cmd.name} moderation output is ${effective ? 'SILENT' : 'PRINT'}${mode !== 'print' && !effective ? ' (group-wide mode is set to print)' : ''}.`);
                         skipCommandExecution = true;
                     }
                 }

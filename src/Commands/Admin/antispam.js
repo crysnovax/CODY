@@ -4,7 +4,7 @@ const path = require('path');
 
 const DB_PATH = path.join(process.cwd(), 'database', 'antispam.json');
 const WARN_DB_PATH = path.join(process.cwd(), 'database', 'antispam_warns.json');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, getModerationMode, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 const { messageParticipantCandidates, participantJids } = require('../../Plugin/identityUtils');
@@ -208,7 +208,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
         const timeWindow = db[group].timeWindow || 5000;
         const action = db[group].action || 'delete';
         const muteDuration = db[group].muteDuration || 60000;
-        const silentAtTrigger = isModerationSilent(group, 'antispam');
+        const modeAtTrigger = getModerationMode(group, 'antispam');
 
         // Get or create group cache
         if (!messageCache.has(group)) {
@@ -315,8 +315,8 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                 // Schedule unmute
                 setTimeout(() => {
                     MUTE_CACHE.delete(muteKey);
-                    if (!silentAtTrigger) {
-                        sendModerationNotice(sock, group, 'antispam', { text: `_🔊 @${sender.split('@')[0]} has been unmuted._`, mentions: [sender] }).catch(() => {});
+                    if (modeAtTrigger !== 'none') {
+                        sendModerationNotice(sock, group, 'antispam', { text: `_🔊 @${sender.split('@')[0]} has been unmuted._`, mentions: [sender] }, { modeOverride: modeAtTrigger, flaggedJids: [sender] }).catch(() => {});
                     }
                 }, muteDuration);
                 
@@ -343,7 +343,7 @@ module.exports.handleAntiSpam = async function(sock, m, mek) {
                     mentions: [sender]
                 }, { quoted: m }).catch(() => {});
 
-                await tkick(sock, group, sender, durMs, 'spamming (antispam)', { silent: silentAtTrigger });
+                await tkick(sock, group, sender, durMs, 'spamming (antispam)', moderationDeliveryOptions(group, 'antispam'));
                 groupCache.delete(sender);
                 console.log(`[ANTI SPAM] Temp kicked: ${sender.split('@')[0]}`);
             }

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeJid, resolvePhoneJid, isPhoneJid } = require('../../Plugin/identityUtils');
 const { stripQuotedDeep } = require('../../Plugin/antiText');
-const { isModerationEnabled, sendModerationNotice, isModerationSilent, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
+const { isModerationEnabled, sendModerationNotice, moderationDeliveryOptions, formatModerationOutputHelp } = require('../../Plugin/moderationControl');
 const { isAntiPermitted } = require('../../Plugin/antiPermit');
 const { isAdminwatchEnabled, shouldApplyAdminwatch } = require('../../Plugin/adminwatch');
 
@@ -231,7 +231,7 @@ const plugin = {
           if (action === 'kick') await sock.groupParticipantsUpdate(m.chat, [sender.jid], 'remove').catch(() => {});
           else {
             const { parseTime, tkick } = require('../../Plugin/tkick');
-            await tkick(sock, m.chat, sender.jid, parseTime(config.tkickDuration || '5m') || 300000, 'AntiBug', { silent: isModerationSilent(m.chat, 'antibug') }).catch(() => {});
+            await tkick(sock, m.chat, sender.jid, parseTime(config.tkickDuration || '5m') || 300000, 'AntiBug', moderationDeliveryOptions(m.chat, 'antibug')).catch(() => {});
           }
         }
       } else if (action === 'warn') {
