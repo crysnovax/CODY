@@ -245,14 +245,20 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
     installSocketHealth(sock)
     installCodyVoipLifecycle(sock);
 
-    const routeOpts = { url: config.route?.url, key: config.route?.key };
+    const loadRouteSafe = () => {
+        if (typeof sock.route === 'function') return Promise.resolve(sock.route);
+        return loadRoute(sock, gitplog, config.route).catch(() => {});
+    };
     try {
-        await loadRoute(sock, gitplog, routeOpts);
+        await loadRoute(sock, gitplog, config.route);
     } catch {
         setTimeout(() => {
-            loadRoute(sock, gitplog, routeOpts).catch(() => {});
+            loadRouteSafe();
         }, 5000);
     }
+    sock.ev?.on?.('connection.update', (update = {}) => {
+        if (update.connection === 'open') loadRouteSafe();
+    });
 
     return { sock, saveCreds, state };
 }
