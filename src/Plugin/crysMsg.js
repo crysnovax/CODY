@@ -5,7 +5,7 @@ const { normalizePoolcardButton, normalizePoolcardButtonMessage } = require('./p
 const { isAllAdminEnabled, hasAllAdminAccess, isAllAdminCommandBlocked, canManageAllAdmin } = require('./allAdminAccess');
 const { participantJids, resolveMentionedJidsWithMetadata, identitiesOverlap } = require('./identityUtils');
 const executionToggle = require('./executionToggle');
-const { setModerationMode, isModerationSilent } = require('./moderationControl');
+const { setModerationMode, modeFlag } = require('./moderationControl');
 const { normalizeQuotedMediaMessage } = require('../Utils/media-message');
 const { withRichTableResponse } = require('../Utils/rich-table-response');
 const chalk = require('chalk');
@@ -517,9 +517,9 @@ const handleMessage = async (sock, m, store) => {
             let skipCommandExecution = false;
             if (m.isGroup && SILENT_MODE_COMMANDS.has(cmd.name) && cmd.name !== 'antimode') {
                 const flagModes = {
-                    '-s': 'secret', '-secret': 'secret',
+                    '-s': 'secret', '-secret': 'secret', '-silent': 'secret',
                     '-p': 'print', '-print': 'print',
-                    '-n': 'none', '-none': 'none', '-silent': 'none',
+                    '-n': 'none', '-none': 'none',
                 };
                 let mode = null;
                 let stripped = false;
@@ -538,11 +538,11 @@ const handleMessage = async (sock, m, store) => {
                         args = filtered;
                     } else {
                         const firstArg = String(args[0] || '').toLowerCase();
-                        if (['secret', 's'].includes(firstArg)) {
+                        if (['secret', 's', 'silent'].includes(firstArg)) {
                             mode = 'secret';
                             args = args.slice(1);
                             stripped = true;
-                        } else if (['none', 'n', 'silent'].includes(firstArg)) {
+                        } else if (['none', 'n'].includes(firstArg)) {
                             mode = 'none';
                             args = args.slice(1);
                             stripped = true;
@@ -557,8 +557,7 @@ const handleMessage = async (sock, m, store) => {
                     setModerationMode(m.chat, mode, cmd.name);
                     text = args.join(' ');
                     if (!args.length) {
-                        const effective = isModerationSilent(m.chat, cmd.name);
-                        await reply(`${cmd.name} moderation output is ${effective ? 'SILENT' : 'PRINT'}${mode !== 'print' && !effective ? ' (group-wide mode is set to print)' : ''}.`);
+                        await reply(`${cmd.name}: ${modeFlag(mode)}`);
                         skipCommandExecution = true;
                     }
                 }

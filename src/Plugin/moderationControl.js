@@ -22,22 +22,28 @@ function write(data) {
 
 function normalizeMode(mode) {
     const value = String(mode || '').toLowerCase();
-    if (['secret', 'stealth', '-s', 's'].includes(value)) return 'secret';
-    if (['none', 'silent', '-n', 'n'].includes(value)) return 'none';
+    if (['secret', 'stealth', 'silent', '-s', 's'].includes(value)) return 'secret';
+    if (['none', '-n', 'n'].includes(value)) return 'none';
     if (['print', '-p', 'p'].includes(value)) return 'print';
     return null;
 }
 
+function modeFlag(mode) {
+    if (mode === 'secret') return '-s';
+    if (mode === 'none') return '-n';
+    return '-p';
+}
+
 function groupMode(config) {
     if (MODES.has(config?.mode)) return config.mode;
-    if (config?.silent === true) return 'none';
+    if (config?.silent === true) return 'secret';
     return 'print';
 }
 
 function getModerationMode(group, feature) {
     const config = read()[group] || {};
     if (feature && MODES.has(config.featureModes?.[feature])) return config.featureModes[feature];
-    if (feature && config.silentFeatures?.[feature] === true) return 'none';
+    if (feature && config.silentFeatures?.[feature] === true) return 'secret';
     return groupMode(config);
 }
 
@@ -69,7 +75,7 @@ function setModerationMode(group, mode, feature) {
 function setModerationSilent(group, enabled, feature) {
     const data = read();
     data[group] = { ...(data[group] || {}) };
-    const mode = enabled ? 'none' : 'print';
+    const mode = enabled ? 'secret' : 'print';
     if (feature) {
         data[group].featureModes = { ...(data[group].featureModes || {}), [feature]: mode };
         data[group].silentFeatures = { ...(data[group].silentFeatures || {}), [feature]: Boolean(enabled) };
@@ -81,17 +87,8 @@ function setModerationSilent(group, enabled, feature) {
     return data[group];
 }
 
-function formatModerationOutputHelp(group, feature, prefix = '.') {
-    const config = read()[group] || {};
-    const mode = config.silent === true
-        ? 'SILENT (group-wide)'
-        : config.silentFeatures?.[feature] === true
-            ? 'SILENT (this system)'
-            : 'PRINT';
-    const commandPrefix = String(prefix || '.');
-    return `• Notice mode : ${mode}\n` +
-        `• This system : ${commandPrefix}${feature} -s | -p\n` +
-        `• Whole group : ${commandPrefix}antimode silent | print | status`;
+function formatModerationOutputHelp(group, feature) {
+    return `• Mode : ${modeFlag(getModerationMode(group, feature))}`;
 }
 
 function quotedContext(group, content, options) {
@@ -127,42 +124,68 @@ async function deliverRestricted(sock, group, content, options = {}) {
     const recipients = [];
     const seen = new Set();
     const selfIds = new Set([sock.user?.id, sock.user?.lid].filter(Boolean).map(normalizeJid));
-    const add = jid => {
+    const selfRecord = participants.find(participant =>
+        participantJids(participant).some(jid => selfIds.has(normalizeJid(jid)))
+    );
+    const selfRecipient = selfRecord ? normalizeJid(selfRecord.lid || selfRecord.id) : null;
+    const add = (jid, { allowSelf = false } = {}) => {
         const normalized = normalizeJid(jid);
-        if (!normalized || seen.has(normalized) || selfIds.has(normalized)) return;
+        if (!normalized || seen.has(normalized)) return;
+        if (!allowSelf && selfIds.has(normalized)) return;
         seen.add(normalized);
         recipients.push(normalized);
     };
 
-    for (const participant of participants) {
-        if (participant?.admin !== 'admin' && participant?.admin !== 'superadmin') continue;
-        add(participant.lid || participant.id);
-    }
-
     const baseContent = typeof content === 'string' ? { text: content } : content;
+    const quotedKey = options?.quoted?.key || {};
     const flagged = [
         ...(Array.isArray(options.flaggedJids) ? options.flaggedJids : []),
         ...(Array.isArray(baseContent?.mentions) ? baseContent.mentions : []),
         ...(Array.isArray(options.mentions) ? options.mentions : []),
-    ];
+        options.sender,
+        options.participantAlt,
+        quotedKey.participant,
+        quotedKey.participantAlt,
+    ].filter(Boolean);
 
+    let selfFlagged = false;
+    const flaggedRecipients = [];
     for (const target of flagged) {
         const normalized = normalizeJid(target);
         if (!normalized) continue;
         const record = participants.find(participant =>
             participantJids(participant).map(normalizeJid).includes(normalized)
         );
-        if (record) add(record.lid || record.id);
-        else add(normalized);
+        if (selfIds.has(normalized) || (selfRecord && record === selfRecord)) {
+            selfFlagged = true;
+            continue;
+        }
+        const recipient = record ? normalizeJid(record.lid || record.id) : normalized;
+        if (!recipient || selfIds.has(recipient) || flaggedRecipients.includes(recipient)) continue;
+        flaggedRecipients.push(recipient);
     }
 
-    if (!recipients.length) return null;
+    for (const participant of participants) {
+        if (participant?.admin !== 'admin' && participant?.admin !== 'superadmin') continue;
+        const recipient = normalizeJid(participant.lid || participant.id);
+        if (!recipient || selfIds.has(recipient)) continue;
+        add(recipient);
+    }
+    for (const recipient of flaggedRecipients) add(recipient);
+
+    const selfEligible = selfFlagged || selfRecord?.admin === 'admin' || selfRecord?.admin === 'superadmin';
+    if (!recipients.length && !selfEligible) return null;
     const routedContent = quotedContext(group, baseContent, options);
-    const routeOptions = { ...options };
-    delete routeOptions.flaggedJids;
-    delete routeOptions.modeOverride;
     try {
-        return await sock.route(group, { include: recipients, self: false }, routedContent, routeOptions);
+        const results = [];
+        for (const recipient of recipients) {
+            results.push(await sock.route(group, { include: [recipient], self: false }, routedContent, { delay: 0 }));
+        }
+        if (selfEligible) {
+            const selfJid = selfRecipient || normalizeJid([...selfIds][0] || '');
+            results.push(await sock.route(group, { include: [selfJid], self: true }, routedContent, { delay: 0 }));
+        }
+        return results;
     } catch {
         return null;
     }
@@ -185,7 +208,7 @@ async function sendModerationNotice(sock, group, feature, content, options = {})
 
 function moderationDeliveryOptions(group, feature) {
     const mode = getModerationMode(group, feature);
-    return mode === 'secret' ? { silent: true, mode } : { silent: mode !== 'print' };
+    return { silent: mode !== 'print', mode };
 }
 
 function setModerationEnabled(group, enabled) {
@@ -200,6 +223,7 @@ module.exports = {
     MODES,
     read,
     write,
+    modeFlag,
     normalizeMode,
     isModerationEnabled,
     setModerationEnabled,

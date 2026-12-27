@@ -140,7 +140,7 @@ async function scheduleReAdd(sock, group, user) {
 
     timers.set(key, setTimeout(async () => {
         const entry = kicks[group]?.[user] || {};
-        const mode = entry.mode || (entry.silent ? 'none' : 'print');
+        const mode = entry.mode || (entry.silent ? 'secret' : 'print');
         const { sendModerationNotice } = require('./moderationControl');
         const notify = text => sendModerationNotice(sock, group, 'tkick', { text, mentions: [user] }, {
             modeOverride: mode,
@@ -185,7 +185,7 @@ async function tkick(sock, group, user, ms, reason = 'Temp kick', options = {}) 
         reason,
         time: Date.now(),
         silent: Boolean(options.silent),
-        mode: options.mode || (options.silent ? 'none' : 'print'),
+        mode: options.mode || (options.silent ? 'secret' : 'print'),
     };
     saveKicks();
 

@@ -79,7 +79,7 @@ async function restoreTemporaryApprovals(sock) {
             } catch (error) {
                 console.error('[ANTIRAID RESTORE ERROR]', error?.message || error);
             }
-        } else scheduleRestore(sock, group, cfg.approvalUntil, cfg.approvalMode || (cfg.approvalSilent ? 'none' : 'print'));
+        } else scheduleRestore(sock, group, cfg.approvalUntil, cfg.approvalMode || (cfg.approvalSilent ? 'secret' : 'print'));
     }
 }
 function cancelApprovalRestore(group) {

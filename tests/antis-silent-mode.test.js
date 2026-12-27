@@ -24,6 +24,7 @@ const configManager = require(path.join(originalCwd, 'src/Plugin/configManager.j
 const GROUP = '120363000000000000@g.us';
 const OTHER_GROUP = '120363000000000001@g.us';
 const USER = '15550001@s.whatsapp.net';
+const NORMAL = '15550002@s.whatsapp.net';
 const BOT = '15559999@s.whatsapp.net';
 
 function restoreGroup(group, before) {
@@ -35,14 +36,18 @@ function restoreGroup(group, before) {
 
 function createSocket() {
     const sent = [];
+    const routed = [];
     return {
         sent,
+        routed,
         user: { id: BOT },
         groupMetadata: async () => ({ participants: [
             { id: USER, admin: null },
+            { id: NORMAL, admin: null },
             { id: BOT, admin: 'admin' },
         ] }),
         sendMessage: async (...args) => { sent.push(args); return { key: { id: `sent-${sent.length}` } }; },
+        route: async (...args) => { routed.push(args); return [{ jid: 'r', id: 'routed' }]; },
         groupParticipantsUpdate: async () => [],
     };
 }
@@ -60,12 +65,15 @@ test('global and per-system silent settings are group-scoped and independent of 
         control.setModerationSilent(GROUP, true, 'antilink');
         assert.equal(control.isModerationEnabled(GROUP), true);
         assert.equal(control.isModerationSilent(GROUP, 'antilink'), true);
+        assert.equal(control.getModerationMode(GROUP, 'antilink'), 'secret');
         assert.equal(control.isModerationSilent(GROUP, 'antiword'), false);
         assert.equal(control.isModerationSilent(OTHER_GROUP, 'antilink'), false);
 
         control.setModerationSilent(GROUP, true);
+        assert.equal(control.getModerationMode(GROUP), 'secret');
         assert.equal(control.isModerationSilent(GROUP, 'antiword'), true);
         control.setModerationSilent(GROUP, false);
+        assert.equal(control.getModerationMode(GROUP), 'print');
         assert.equal(control.isModerationSilent(GROUP, 'antiword'), false);
         assert.equal(control.isModerationSilent(GROUP, 'antilink'), true, 'per-system silence survives global print mode');
     } finally {
@@ -80,18 +88,20 @@ test('/antimode silent and print alter only the group-wide output mode', async (
     try {
         control.setModerationSilent(GROUP, true, 'antilink');
         await antimode.execute({}, { chat: GROUP }, { args: ['silent'], reply: async text => replies.push(text) });
+        assert.equal(control.getModerationMode(GROUP), 'secret');
         assert.equal(control.isModerationSilent(GROUP, 'antiword'), true);
         await antimode.execute({}, { chat: GROUP }, { args: ['print'], reply: async text => replies.push(text) });
+        assert.equal(control.getModerationMode(GROUP), 'print');
         assert.equal(control.isModerationSilent(GROUP, 'antiword'), false);
         assert.equal(control.isModerationSilent(GROUP, 'antilink'), true);
-        assert.match(replies[0], /SILENT/);
-        assert.match(replies[1], /PRINT/);
+        assert.equal(replies[0], 'Mode: -s');
+        assert.equal(replies[1], 'Mode: -p');
     } finally {
         restoreGroup(GROUP, before);
     }
 });
 
-test('moderation settings advertise the group-wide command and per-system switches', async () => {
+test('moderation settings show only the current mode value', async () => {
     const before = control.read()[GROUP];
     const replies = [];
     const reply = async text => replies.push(text);
@@ -101,11 +111,10 @@ test('moderation settings advertise the group-wide command and per-system switch
         await antitag.execute({}, { isGroup: true, chat: GROUP }, { args: ['status'], reply, prefix: '/' });
         await antimode.execute({}, { chat: GROUP }, { args: ['status'], reply, prefix: '/' });
 
-        assert.match(replies[0], /Notice mode : SILENT \(this system\)/);
-        assert.match(replies[0], /\/antilink -s \| -p/);
-        assert.match(replies[1], /\/antitag -s \| -p/);
-        assert.match(replies[2], /\/antimode silent \| print \| status/);
-        assert.match(replies[2], /Per-system commands/);
+        assert.match(replies[0], /• Mode : -s/);
+        assert.match(replies[1], /• Mode : -p/);
+        assert.equal(replies[2], 'Mode: -p');
+        assert.doesNotMatch(replies.join('\n'), /Notice mode|Per-system|antimode silent|whisper|secret delivery/i);
     } finally {
         restoreGroup(GROUP, before);
     }
@@ -156,8 +165,21 @@ test('the message router consumes -s as a per-system mode switch', async () => {
             text: '.antilink -s',
         };
         await handleMessage(socket, message, {});
-        assert.equal(control.isModerationSilent(GROUP, 'antilink'), true);
-        assert.equal(sent.some(([, payload]) => /SILENT/.test(payload?.text || '')), true);
+        assert.equal(control.getModerationMode(GROUP, 'antilink'), 'secret');
+        assert.equal(sent.some(([, payload]) => /antilink: -s/.test(payload?.text || '')), true);
+
+        commandRegistry.registerCommand({
+            name: 'antitag',
+            groupOnly: true,
+            adminOnly: true,
+            execute: async () => assert.fail('mode-only flags must not reach the individual command parser'),
+        });
+        message.key.id = 'none-flag-test';
+        message.message = { conversation: '.antitag -n' };
+        message.text = '.antitag -n';
+        await handleMessage(socket, message, {});
+        assert.equal(control.getModerationMode(GROUP, 'antitag'), 'none');
+        assert.equal(control.getModerationMode(GROUP), 'print');
 
         let antiwordArgs;
         commandRegistry.registerCommand({
@@ -171,7 +193,8 @@ test('the message router consumes -s as a per-system mode switch', async () => {
         message.text = '.antiword add -s';
         await handleMessage(socket, message, {});
         assert.deepEqual(antiwordArgs, ['add']);
-        assert.equal(control.isModerationSilent(GROUP, 'antiword'), true);
+        assert.equal(control.getModerationMode(GROUP, 'antiword'), 'secret');
+        assert.equal(control.getModerationMode(GROUP), 'print');
     } finally {
         restoreGroup(GROUP, before);
         if (previousPublicMode === undefined) configManager.delVar('PUBLIC_MODE');
@@ -207,13 +230,29 @@ test('silent mode suppresses shared anti notices but still deletes the violating
         assert.equal(await plugin.handleModeration(socket, message, envelope), true);
         assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 1);
         assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
+        assert.equal(socket.routed.length, 2);
+        assert.deepEqual(socket.routed.map(([, scope]) => ({ include: scope.include, self: scope.self })), [
+            { include: [USER], self: false },
+            { include: [BOT], self: true },
+        ]);
 
-        control.setModerationSilent(GROUP, false, 'testanti');
+        control.setModerationMode(GROUP, 'none', 'testanti');
         socket.sent.length = 0;
-        key.id = 'print-test-2';
+        socket.routed.length = 0;
+        key.id = 'none-test-2';
+        assert.equal(await plugin.handleModeration(socket, message, envelope), true);
+        assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 1);
+        assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
+        assert.equal(socket.routed.length, 0);
+
+        control.setModerationMode(GROUP, 'print', 'testanti');
+        socket.sent.length = 0;
+        socket.routed.length = 0;
+        key.id = 'print-test-3';
         assert.equal(await plugin.handleModeration(socket, message, envelope), true);
         assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 1);
         assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 1);
+        assert.equal(socket.routed.length, 0);
     } finally {
         restoreGroup(GROUP, before);
         const warningFile = path.join(tempDir, 'database', 'testanti-warnings.json');
@@ -252,7 +291,7 @@ test('shared antis preserve silence in delayed timed-kick follow-ups', async () 
             return originalModuleLoad.call(this, request, parent, isMain);
         };
         assert.equal(await plugin.handleModeration(socket, message, { key, message: message.message }), true);
-        assert.deepEqual(tkickOptions, { silent: true });
+        assert.deepEqual(tkickOptions, { silent: true, mode: 'secret' });
         assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 1);
         assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
     } finally {
@@ -288,6 +327,8 @@ test('AntiRaid keeps its trigger-time silent mode through the delayed restore no
         await new Promise(resolve => setTimeout(resolve, 100));
         assert.deepEqual(approvalModes, ['on', 'off']);
         assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
+        assert.equal(socket.routed.length >= 1, true);
+        assert.equal(socket.routed.some(([, scope]) => scope.include.includes(NORMAL)), false);
     } finally {
         antiraid.stopTimers();
         restoreGroup(GROUP, before);
@@ -349,6 +390,20 @@ test('silent mode suppresses bespoke AntiLink and AntiWord notices but keeps del
         await antiword.handleAntiWord(socket, wordMessage, { key: wordKey, message: wordMessage.message });
         assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 2);
         assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
+        assert.equal(socket.routed.length > 0, true);
+        assert.equal(socket.routed.some(([, scope]) => scope.include.includes(NORMAL)), false);
+        assert.equal(socket.routed.some(([, scope]) => scope.self === false && scope.include.includes(USER)), true);
+
+        control.setModerationMode(GROUP, 'none');
+        socket.sent.length = 0;
+        socket.routed.length = 0;
+        linkKey.id = 'none-link-2';
+        wordKey.id = 'none-word-2';
+        await antilink.handleAntiLink(socket, linkMessage, { key: linkKey, message: linkMessage.message });
+        await antiword.handleAntiWord(socket, wordMessage, { key: wordKey, message: wordMessage.message });
+        assert.equal(socket.sent.filter(([, payload]) => payload?.delete).length, 2);
+        assert.equal(socket.sent.filter(([, payload]) => typeof payload?.text === 'string').length, 0);
+        assert.equal(socket.routed.length, 0);
     } finally {
         restoreGroup(GROUP, before);
     }

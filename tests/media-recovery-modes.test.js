@@ -105,12 +105,12 @@ const ADMIN = { id: 'admin@s.whatsapp.net', lid: 'admin@lid', admin: 'superadmin
 const FLAGGED = { id: '15550001@s.whatsapp.net', lid: 'flagged@lid', phoneNumber: '15550001@s.whatsapp.net', admin: null };
 const MEMBER = { id: '15550002@s.whatsapp.net', lid: 'member@lid', admin: null };
 
-function modeSocket({ failRoute = false } = {}) {
+function modeSocket({ failRoute = false, participants = [ADMIN, FLAGGED, MEMBER], user = { id: 'bot@s.whatsapp.net' } } = {}) {
     const sent = [];
     const routed = [];
     const sock = {
-        user: { id: 'bot@s.whatsapp.net' },
-        groupMetadata: async () => ({ participants: [ADMIN, FLAGGED, MEMBER] }),
+        user,
+        groupMetadata: async () => ({ participants }),
         sendMessage: async (...args) => { sent.push(args); return { key: { id: 'sent' } }; },
         route: async (...args) => {
             routed.push(args);
@@ -140,12 +140,17 @@ test('moderation response modes route, print, and suppress independently per fea
         mentions: [FLAGGED.id],
     }, { quoted: { key: { id: 'q1', remoteJid: GROUP, participant: FLAGGED.id } } });
     assert.equal(socket.sent.length, 0);
-    assert.equal(socket.routed.length, 1);
-    const [chat, scope, content] = socket.routed[0];
-    assert.equal(chat, GROUP);
-    assert.deepEqual(scope, { include: ['admin@lid', 'flagged@lid'], self: false });
-    assert.equal(content.text, 'restricted');
-    assert.equal(content.contextInfo.stanzaId, 'q1');
+    assert.equal(socket.routed.length, 2);
+    const included = socket.routed.map(([, scope]) => scope.include[0]);
+    assert.deepEqual(included, ['admin@lid', 'flagged@lid']);
+    assert.equal(included.includes('member@lid'), false);
+    for (const [chat, scope, content, options] of socket.routed) {
+        assert.equal(chat, GROUP);
+        assert.equal(scope.self, false);
+        assert.deepEqual(options, { delay: 0 });
+        assert.equal(content.text, 'restricted');
+        assert.equal(content.contextInfo.stanzaId, 'q1');
+    }
 
     control.setModerationMode(GROUP, 'none');
     socket = modeSocket();
@@ -176,10 +181,12 @@ test('restricted moderation delivery is deduplicated, admins only without a flag
     control.setModerationMode(GROUP, 'secret');
     let socket = modeSocket();
     await control.sendModerationNotice(socket.sock, GROUP, 'antigm', { text: 'admin is flagged', mentions: [ADMIN.id] });
+    assert.equal(socket.routed.length, 1);
     assert.deepEqual(socket.routed[0][1], { include: ['admin@lid'], self: false });
 
     socket = modeSocket();
     await control.sendModerationNotice(socket.sock, GROUP, 'antiraid', { text: 'admins only' });
+    assert.equal(socket.routed.length, 1);
     assert.deepEqual(socket.routed[0][1], { include: ['admin@lid'], self: false });
 
     socket = modeSocket({ failRoute: true });
@@ -188,13 +195,57 @@ test('restricted moderation delivery is deduplicated, admins only without a flag
     assert.equal(socket.sent.length, 0);
 });
 
-test('global /antimode accepts -s, -p, and -n', async () => {
+test('legacy silent maps to restricted delivery, not delete-only', async () => {
+    control.setModerationSilent(GROUP, true, 'antiword');
+    assert.equal(control.getModerationMode(GROUP, 'antiword'), 'secret');
+    let socket = modeSocket();
+    await control.sendModerationNotice(socket.sock, GROUP, 'antiword', {
+        text: 'legacy',
+        mentions: [FLAGGED.id],
+    });
+    assert.equal(socket.sent.length, 0);
+    assert.deepEqual(socket.routed.map(([, scope]) => scope.include[0]), ['admin@lid', 'flagged@lid']);
+
+    control.setModerationSilent(GROUP, true);
+    assert.equal(control.getModerationMode(GROUP), 'secret');
+    control.setModerationSilent(GROUP, false);
+    assert.equal(control.getModerationMode(GROUP), 'print');
+});
+
+test('the bot receives a self copy only when it is an admin or flagged', async () => {
+    const BOT_ADMIN = { id: 'bot@s.whatsapp.net', lid: 'bot@lid', admin: 'admin' };
+    const botUser = { id: 'bot@s.whatsapp.net', lid: 'bot@lid' };
+
+    control.setModerationMode(GROUP, 'secret');
+    let socket = modeSocket({ participants: [BOT_ADMIN, FLAGGED, MEMBER], user: botUser });
+    await control.sendModerationNotice(socket.sock, GROUP, 'antiword', { text: 'self admin', mentions: [FLAGGED.id] });
+    assert.deepEqual(socket.routed.map(([, scope]) => ({ include: scope.include, self: scope.self })), [
+        { include: ['flagged@lid'], self: false },
+        { include: ['bot@lid'], self: true },
+    ]);
+
+    socket = modeSocket({ user: botUser });
+    await control.sendModerationNotice(socket.sock, GROUP, 'antiword', { text: 'no self', mentions: [FLAGGED.id] });
+    assert.equal(socket.routed.some(([, scope]) => scope.self === true), false);
+    assert.deepEqual(socket.routed.map(([, scope]) => scope.include[0]), ['admin@lid', 'flagged@lid']);
+});
+
+test('global /antimode accepts -s, -p, and -n with minimal output', async () => {
     const replies = [];
     const reply = async text => replies.push(text);
     await antimode.execute({}, { chat: GROUP }, { args: ['-s'], reply, prefix: '.' });
     assert.equal(control.getModerationMode(GROUP), 'secret');
+    assert.equal(replies.at(-1), 'Mode: -s');
     await antimode.execute({}, { chat: GROUP }, { args: ['-n'], reply, prefix: '.' });
     assert.equal(control.getModerationMode(GROUP), 'none');
+    assert.equal(replies.at(-1), 'Mode: -n');
     await antimode.execute({}, { chat: GROUP }, { args: ['-p'], reply, prefix: '.' });
     assert.equal(control.getModerationMode(GROUP), 'print');
+    assert.equal(replies.at(-1), 'Mode: -p');
+    await antimode.execute({}, { chat: GROUP }, { args: ['silent'], reply, prefix: '.' });
+    assert.equal(control.getModerationMode(GROUP), 'secret');
+    assert.equal(replies.at(-1), 'Mode: -s');
+    await antimode.execute({}, { chat: GROUP }, { args: ['status'], reply, prefix: '.' });
+    assert.equal(replies.at(-1), 'Mode: -s');
+    assert.doesNotMatch(replies.join('\n'), /whisper|secret delivery|antimode silent|Per-system|Notice mode/i);
 });
