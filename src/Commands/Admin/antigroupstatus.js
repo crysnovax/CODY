@@ -80,8 +80,14 @@ function buildDeleteKeys(chat, messageId, authors, rawKey = {}) {
         fromMe: false,
         id: messageId,
         participant,
+        ...(rawKey?.participantAlt ? { participantAlt: rawKey.participantAlt } : {}),
     }));
-    if (rawKey?.id) keys.push({ ...rawKey, remoteJid: chat, fromMe: false });
+    if (rawKey?.id) keys.push({
+        ...rawKey,
+        remoteJid: chat,
+        fromMe: false,
+        ...(rawKey.participant ? {} : { participant: authors[0] }),
+    });
 
     const seen = new Set();
     return keys.filter(key => {
@@ -99,38 +105,24 @@ async function deleteGroupStatus(sock, m, mek, context = {}) {
     // Prefer a resolved phone identity when available. The untouched raw key remains
     // in the candidate list as the final compatibility attempt.
     const failures = [];
-    const hasDedicatedDelete = typeof sock.deleteGroupStatus === 'function';
+    const groupStatusMetaNode = { tag: 'meta', attrs: { is_group_status: 'true', origin: 'group_status' } };
 
     for (const key of keys) {
         try {
-            if (hasDedicatedDelete) {
-                await sock.deleteGroupStatus(m.chat, key);
-            } else {
-                await sock.sendMessage(m.chat, { delete: key });
-            }
+            // Group-status revokes must carry the group-status metadata and
+            // the admin-revoke edit mode. A plain delete only removes the
+            // status from the requester's own view, which is why text statuses
+            // appeared to survive for everyone else.
+            await sock.sendMessage(m.chat, { delete: key }, {
+                additionalAttributes: { edit: '8' },
+                additionalNodes: [groupStatusMetaNode],
+            });
             return key;
         } catch (error) {
             failures.push({
                 participantType: key.participant?.endsWith('@lid') ? 'lid' : 'phone',
                 message: error?.message || String(error),
             });
-            // Some Baileys versions expose deleteGroupStatus but WhatsApp
-            // rejects that method for ordinary group-status envelopes. Fall
-            // back to the normal revoke payload before abandoning deletion.
-            if (hasDedicatedDelete) {
-                try {
-                    await sock.sendMessage(m.chat, { delete: key });
-                    const fallbackError = new Error('Dedicated group-status revoke failed; normal delete fallback succeeded');
-                    fallbackError.fallbackSucceeded = true;
-                    throw fallbackError;
-                } catch (fallbackError) {
-                    if (fallbackError?.fallbackSucceeded) throw fallbackError;
-                    failures.push({
-                        participantType: key.participant?.endsWith('@lid') ? 'lid' : 'phone',
-                        message: fallbackError?.message || String(fallbackError),
-                    });
-                }
-            }
         }
     }
 

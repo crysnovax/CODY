@@ -34,7 +34,10 @@ function createSocket() {
         deleteGroupStatus: async () => {
             throw new Error('server rejected group-status revoke');
         },
-        sendMessage: async (jid, content, options) => sent.push({ jid, content, options }),
+        sendMessage: async (jid, content, options) => {
+            if (!sent.length && content?.delete) throw new Error('server rejected group-status revoke');
+            sent.push({ jid, content, options });
+        },
         groupParticipantsUpdate: async (jid, users, action) => removed.push({ jid, users, action })
     };
 }
