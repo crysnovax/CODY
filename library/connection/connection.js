@@ -245,10 +245,7 @@ async function createSocket(sessionId = process.env.SESSION_ID) {
     installSocketHealth(sock)
     installCodyVoipLifecycle(sock);
 
-    const loadRouteSafe = () => {
-        if (typeof sock.route === 'function') return Promise.resolve(sock.route);
-        return loadRoute(sock, gitplog, config.route).catch(() => {});
-    };
+    const loadRouteSafe = () => loadRoute(sock, gitplog, config.route).catch(() => {});
     try {
         await loadRoute(sock, gitplog, config.route);
     } catch {
