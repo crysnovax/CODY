@@ -1,10 +1,14 @@
 'use strict'
 
 const fs = require('fs')
-const { exec } = require('child_process')
+const os = require('os')
+const path = require('path')
+const { exec, execFile } = require('child_process')
 const util = require('util')
 const execAsync = util.promisify(exec)
-const { getMessageMedia, downloadMessageMedia } = require('../../Utils/media-message')
+const execFileAsync = util.promisify(execFile)
+const { getMessageMedia, getAnyMessageMedia, downloadMessageMedia } = require('../../Utils/media-message')
+const { sendStickerAudio } = require('../../Plugin/stickerAudio')
 const MAX_STICKER_AUDIO_SECONDS = 14
 const MAX_STICKER_BYTES = 500 * 1024
 
@@ -71,29 +75,73 @@ async function renderVideoSticker(inPath, webpPath, seconds) {
 // workflow cannot accidentally consume another user's sticker or audio.
 const saudioDrafts = new Map()
 
-function getInnerMessage(target) {
-    const qmsg = target?.message || {}
-    return qmsg.viewOnceMessage?.message
+function getInnerMessage(target, depth = 0) {
+    if (!target || depth > 6) return {}
+    const qmsg = target?.message || target?.msg || target?.fakeObj?.message || target || {}
+    const wrapper = qmsg.viewOnceMessage?.message
         || qmsg.viewOnceMessageV2?.message
+        || qmsg.viewOnceMessageV2Extension?.message
         || qmsg.ephemeralMessage?.message
-        || qmsg
-        || {}
+        || qmsg.documentWithCaptionMessage?.message
+    if (wrapper) return getInnerMessage({ message: wrapper }, depth + 1)
+    return qmsg
+}
+
+function findInnerMedia(target, key, seen = new WeakSet()) {
+    if (!target || typeof target !== 'object' || seen.has(target)) return null
+    seen.add(target)
+    if (target[key] && typeof target[key] === 'object') return target[key]
+    for (const [name, child] of Object.entries(target)) {
+        if (name === 'quotedMessage' || name === 'quoted' || name === 'contextInfo') continue
+        if (child && typeof child === 'object') {
+            const found = findInnerMedia(child, key, seen)
+            if (found) return found
+        }
+    }
+    return null
 }
 
 function mediaKind(target) {
     const inner = getInnerMessage(target)
     const type = String(target?.mtype || target?.type || target?.mimetype || '').toLowerCase()
     const resolved = getMessageMedia(target)
-    return {
-        sticker: Boolean(inner.stickerMessage) || type.includes('sticker'),
-        image: resolved?.kind === 'image' || Boolean(inner.imageMessage) || type.includes('image'),
-        video: resolved?.kind === 'video' || Boolean(inner.videoMessage) || type.includes('video'),
-        audio: Boolean(inner.audioMessage) || type.includes('audio')
+    const image = resolved?.kind === 'image' || Boolean(inner.imageMessage)
+    const video = resolved?.kind === 'video' || Boolean(inner.videoMessage) || Boolean(inner.ptvMessage)
+    const sticker = !image && !video && (Boolean(inner.stickerMessage) || Boolean(findInnerMedia(target, 'stickerMessage')) || type.includes('sticker'))
+    const audio = !sticker && (Boolean(inner.audioMessage) || Boolean(findInnerMedia(target, 'audioMessage')) || type.includes('audio'))
+    return { sticker, image, video, audio }
+}
+
+async function downloadTargetMedia(target) {
+    if (!target) throw new Error('Reply to a video, sticker, or image')
+    const descriptor = getAnyMessageMedia(target)
+    if (descriptor) {
+        const buffer = await downloadMessageMedia(null, target, descriptor)
+        if (buffer?.length) return buffer
     }
+    if (typeof target.download === 'function') {
+        const buffer = await target.download()
+        if (buffer?.length) return buffer
+    }
+    throw new Error('Could not download the replied media')
 }
 
 function tempName(prefix, stamp, extension) {
-    return `/tmp/${prefix}-${stamp}.${extension}`
+    return path.join(os.tmpdir(), `${prefix}-${stamp}.${extension}`)
+}
+
+async function hasAudioStream(filePath) {
+    try {
+        const { stdout } = await execFileAsync('ffprobe', [
+            '-v', 'error', '-select_streams', 'a:0',
+            '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', filePath
+        ])
+        return String(stdout || '').trim().length > 0
+    } catch {
+        // Older ffprobe builds or odd containers: treat as present and let
+        // ffmpeg decide during extraction.
+        return true
+    }
 }
 
 async function encodeAudioBuffer(audioBuffer, stamp, extension = 'mpeg', maxSeconds = MAX_STICKER_AUDIO_SECONDS) {
@@ -138,10 +186,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
     const kinds = mediaKind(target)
     if (!kinds.sticker && !kinds.image && !kinds.video) throw new Error('Reply to a video, sticker, or image')
 
-    const resolvedMedia = getMessageMedia(target)
-    const rawBuffer = resolvedMedia
-        ? await downloadMessageMedia(null, target, resolvedMedia)
-        : await target.download()
+    const rawBuffer = await downloadTargetMedia(target)
     if (!rawBuffer?.length) throw new Error('Download empty')
 
     let stickerBuffer
@@ -163,9 +208,13 @@ async function createStickerAudioPayload(target, audioUrl = '') {
             let audioBuffer
             if (audioUrl) {
                 const ar = await fetch(audioUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } })
-                if (!ar.ok) throw new Error('Audio URL na 404')
+                if (!ar.ok) throw new Error(`Could not download audio URL (HTTP ${ar.status})`)
                 audioBuffer = Buffer.from(await ar.arrayBuffer())
                 stickerAudio = await encodeAudioBuffer(audioBuffer, stamp, 'mpeg', effectiveSeconds)
+            } else if (!(await hasAudioStream(inPath))) {
+                // A silent video still makes a valid sticker; it just has no
+                // audio track to embed. Do not fail the whole command.
+                stickerAudio = null
             } else {
                 const oggPath = tempName('saudio-vid-sound', stamp, 'ogg')
                 try {
@@ -175,9 +224,12 @@ async function createStickerAudioPayload(target, audioUrl = '') {
                     // fixture. Generic low-bitrate extraction can render the
                     // sticker correctly while WhatsApp rejects its sound.
                     await execAsync(`ffmpeg -y -i "${inPath}" -map 0:a:0? -vn -sn -dn -map_metadata -1 -c:a libopus -application audio -b:a 64k -ar 48000 -ac 1 -frame_duration 20 -t ${effectiveSeconds.toFixed(2)} -f ogg "${oggPath}"`)
-                    audioBuffer = fs.readFileSync(oggPath)
-                    if (!audioBuffer.length || audioBuffer.subarray(0, 4).toString() !== 'OggS') throw new Error('Video audio conversion did not produce a valid Ogg stream')
-                    stickerAudio = { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
+                    audioBuffer = fs.existsSync(oggPath) ? fs.readFileSync(oggPath) : Buffer.alloc(0)
+                    if (!audioBuffer.length || audioBuffer.subarray(0, 4).toString() !== 'OggS') {
+                        stickerAudio = null
+                    } else {
+                        stickerAudio = { url: `data:audio/ogg;base64,${audioBuffer.toString('base64')}` }
+                    }
                 } finally {
                     try { fs.unlinkSync(oggPath) } catch {}
                 }
@@ -205,9 +257,16 @@ async function createStickerAudioPayload(target, audioUrl = '') {
         }
 
         const ar = await fetch(audioUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } })
-        if (!ar.ok) throw new Error('Audio URL na 404')
+        if (!ar.ok) throw new Error(`Could not download audio URL (HTTP ${ar.status})`)
         const audioBuffer = Buffer.from(await ar.arrayBuffer())
-        stickerAudio = await encodeAudioBuffer(audioBuffer, stamp, audioUrl.toLowerCase().split('?')[0].split('.').pop() || 'mpeg')
+        if (!audioBuffer.length) throw new Error('Downloaded audio is empty')
+        try {
+            stickerAudio = await encodeAudioBuffer(audioBuffer, stamp, audioUrl.toLowerCase().split('?')[0].split('.').pop() || 'mpeg')
+        } catch {
+            // Some URLs serve audio formats this ffmpeg build cannot decode.
+            // Send the original URL instead of failing the whole command.
+            stickerAudio = { url: audioUrl }
+        }
     }
 
     return { stickerBuffer, stickerAudio }
@@ -216,7 +275,7 @@ async function createStickerAudioPayload(target, audioUrl = '') {
 async function addDraftMedia(m, target) {
     if (!target) throw new Error('Reply to a sticker or audio with `.saudio add`')
     const kinds = mediaKind(target)
-    const buffer = await target.download()
+    const buffer = await downloadTargetMedia(target)
     if (!buffer?.length) throw new Error('Downloaded media is empty')
     const key = draftKey(m)
     const draft = saudioDrafts.get(key) || {}
@@ -263,18 +322,25 @@ module.exports = {
             if (action === 'push') {
                 const draft = saudioDrafts.get(draftKey(m))
                 if (!draft?.stickerBuffer || !draft?.stickerAudio) return reply('Add both a sticker and audio first: reply to each with `.saudio add`, then use `.saudio push`.')
-                await sock.sendMessage(m.chat, { sticker: draft.stickerBuffer, stickerAudio: draft.stickerAudio, isAnimated: isAnimatedWebp(draft.stickerBuffer) }, { quoted: m })
+                await sendStickerAudio(sock, m.chat, {
+                    sticker: draft.stickerBuffer,
+                    audio: draft.stickerAudio,
+                    isAnimated: isAnimatedWebp(draft.stickerBuffer),
+                    quoted: m
+                })
                 saudioDrafts.delete(draftKey(m))
                 return
             }
 
             const audioUrl = (args[0] || '').trim()
             const payload = await createStickerAudioPayload(m.quoted, audioUrl)
-            await sock.sendMessage(m.chat, {
+            await sendStickerAudio(sock, m.chat, {
                 sticker: payload.stickerBuffer,
-                stickerAudio: payload.stickerAudio,
-                isAnimated: isAnimatedWebp(payload.stickerBuffer)
-            }, { quoted: m })
+                audio: payload.stickerAudio,
+                isAnimated: isAnimatedWebp(payload.stickerBuffer),
+                quoted: m
+            })
+            if (!payload.stickerAudio) return reply('✓ Sticker sent without sound — the replied media has no audio track.');
         } catch (err) {
             console.error('[SAUDIO]', err)
             reply(`\`✘ ${err.message}\``)
@@ -287,6 +353,7 @@ module.exports = {
     mediaKind,
     encodeAudioBuffer,
     isAnimatedWebp,
+    hasAudioStream,
     renderVideoSticker,
     MAX_STICKER_AUDIO_SECONDS,
     MAX_STICKER_BYTES,

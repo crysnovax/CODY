@@ -67,6 +67,24 @@ const registerCommand = (cmd) => {
     return true;
 };
 
+/* Remove a registered command and all of its aliases */
+const unregisterCommand = (cmdOrName) => {
+    if (!cmdOrName) return false;
+    if (typeof cmdOrName === 'string') {
+        const target = registry.get(cmdOrName.toLowerCase());
+        if (target && typeof target === 'object') return unregisterCommand(target);
+        return registry.delete(cmdOrName.toLowerCase());
+    }
+    let removed = false;
+    for (const [key, value] of [...registry.entries()]) {
+        if (value === cmdOrName) {
+            registry.delete(key);
+            removed = true;
+        }
+    }
+    return removed;
+};
+
 /* Clear registry */
 const clearRegistry = () => registry.clear();
 
@@ -97,6 +115,7 @@ const getByCategory = () => {
 module.exports = {
     addCommand,
     registerCommand,
+    unregisterCommand,
     clearRegistry,
     getCommand,
     getAll,

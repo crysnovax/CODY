@@ -725,6 +725,24 @@ setupPromotionGuard(sock);
                 }
             } catch {}
 
+            // media mutes: single-item bans and per-user mutes for images,
+            // videos, audio files, and voice notes.
+            for (const [modulePath, handlerName] of [
+                ['./src/Commands/Group/muteimage.js', 'handleMutedImage'],
+                ['./src/Commands/Group/muteallimage.js', 'handleMutedAllImage'],
+                ['./src/Commands/Group/mutevideo.js', 'handleMutedVideo'],
+                ['./src/Commands/Group/muteallvideo.js', 'handleMutedAllVideo'],
+                ['./src/Commands/Group/muteaudio.js', 'handleMutedAudio'],
+                ['./src/Commands/Group/muteallaudio.js', 'handleMutedAllAudio'],
+                ['./src/Commands/Group/mutevoice.js', 'handleMutedVoice'],
+                ['./src/Commands/Group/muteallvoice.js', 'handleMutedAllVoice']
+            ]) {
+                try {
+                    const handler = require(modulePath)?.[handlerName];
+                    if (handler && await handler(sock, m, m.isGroup)) return;
+                } catch {}
+            }
+
             try {
                 const typingMode = getVar('FAKE_TYPING', 'off');
                 const bodyCheck = (m.text || m.body || '').trim();

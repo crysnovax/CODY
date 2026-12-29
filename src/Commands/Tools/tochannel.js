@@ -11,7 +11,7 @@ const CHANNEL_JID_RE = /^[0-9]+@newsletter$/i;
 const CHANNEL_LINK_RE = /https?:\/\/(?:www\.)?whatsapp\.com\/channel\/([A-Za-z0-9_-]+)/i;
 const MEDIA_TYPES = new Set([
     'imageMessage', 'videoMessage', 'audioMessage', 'documentMessage',
-    'stickerMessage'
+    'stickerMessage', 'stickerPackMessage'
 ]);
 
 function resolveTarget(args = []) {
@@ -48,7 +48,8 @@ function getQuotedMessageContent(quoted, extraText = '') {
     const type = quoted.mtype || quoted.type || '';
     const message = quoted.msg || quoted.message || {};
     const mediaType = MEDIA_TYPES.has(type) ? type : MEDIA_TYPES.has(Object.keys(message)[0]) ? Object.keys(message)[0] : null;
-    const caption = [extraText, quoted.caption, message[type]?.caption, message[mediaType]?.caption]
+    const caption = [extraText, quoted.caption, message[type]?.caption, message[mediaType]?.caption,
+        mediaType === 'stickerPackMessage' ? quoted.name : '']
         .filter(value => typeof value === 'string' && value.trim()).join('\n').trim();
 
     if (mediaType) {
@@ -102,7 +103,7 @@ module.exports = {
     execute: async (sock, m, { args = [], reply }) => {
         const target = resolveTarget(args);
         if (!target) {
-            return reply('⚉ Usage: .tochannel <channel JID or invite link> <text>\nOr reply to a text, image, video, audio, sticker, or document with .tochannel <channel JID or invite link>.');
+            return reply('⚉ Usage: .tochannel <channel JID or invite link> <text>\nOr reply to a text, image, video, audio, sticker, sticker pack, or document with .tochannel <channel JID or invite link>.');
         }
 
         try {
@@ -130,7 +131,20 @@ module.exports = {
             }
 
             let payload = content;
-            if (content.mediaType) {
+            if (content.mediaType === 'stickerPackMessage') {
+                // Sticker packs are zip bundles, not a plain downloadable
+                // media buffer. Forward the original pack envelope instead.
+                const quoted = m.quoted;
+                const envelope = quoted?.fakeObj?.message
+                    ? quoted.fakeObj
+                    : {
+                        key: quoted?.key || m.key || {},
+                        message: quoted?.message?.stickerPackMessage
+                            ? quoted.message
+                            : { stickerPackMessage: quoted?.msg || quoted }
+                    };
+                payload = { forward: envelope };
+            } else if (content.mediaType) {
                 if (typeof m.quoted?.download !== 'function') {
                     return reply('✘ I could not access the replied media. Reply directly to the original media and try again.');
                 }
@@ -151,7 +165,7 @@ module.exports = {
 
             await sock.sendMessage(jid, payload);
             await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }).catch(() => {});
-            return reply('ᯤ posted successfully');
+            return reply('ᯤ Posted to channel successfully');
         } catch (error) {
             console.error('[TOCHANNEL ERROR]', error);
             if (isAdminPublishError(error)) {

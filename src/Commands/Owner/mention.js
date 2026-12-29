@@ -245,11 +245,13 @@ async function sendMentionSaudio(sock, jid, options = {}) {
     const sticker = await fs.promises.readFile(stickerPath);
     if (!sticker.length || !mentionConfig.saudioAudio) throw new Error('Configured mention saudio audio is missing');
     const { isAnimatedWebp } = require('../Media/sa.js');
-    return sock.sendMessage(jid, {
+    const { sendStickerAudio } = require('../../Plugin/stickerAudio');
+    return sendStickerAudio(sock, jid, {
         sticker,
-        stickerAudio: { url: mentionConfig.saudioAudio },
-        isAnimated: isAnimatedWebp(sticker)
-    }, options.quoted ? { quoted: options.quoted } : undefined);
+        audio: { url: mentionConfig.saudioAudio },
+        isAnimated: isAnimatedWebp(sticker),
+        quoted: options.quoted
+    });
 }
 
 function convertToVoiceNote(inputBuffer) {

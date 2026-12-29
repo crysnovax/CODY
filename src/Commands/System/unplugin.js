@@ -1,8 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { pluginsDB, savePluginsDB } = require('./plugin.js');
-
-const PLUGINS_DIR = path.join(__dirname, '../../../plugins');
+const { getCommand, unregisterCommand } = require('../../Plugin/crysCmd');
 
 module.exports = {
     name: 'unplugin',
@@ -17,6 +15,7 @@ module.exports = {
     },
 
     execute: async (sock, m, { args, reply }) => {
+        const { pluginsDB, savePluginsDB, PLUGINS_DIR } = require('./plugin.js');
         let target;
 
         // MODE 1: Reply to a message with URL
@@ -99,6 +98,10 @@ module.exports = {
                 console.error('[UNPLUGIN] File delete error:', e.message);
             }
         }
+
+        // Remove the live command and its aliases immediately.
+        const registered = getCommand(found.name);
+        if (registered) unregisterCommand(registered);
 
         // Remove from cache if loaded
         try {

@@ -29,8 +29,10 @@ function mediaCaption(content) {
     return [title, body].filter(Boolean).join('\n');
 }
 
-// Convert a contact-card payload into the ordinary media/text payload that
+// Convert a contact-card payload into the ordinary media payload that
 // iOS clients can display. Returns null when nothing plain can be built.
+// Text-only contact cards are NOT converted: iOS mode must not change text
+// cards. Only image/video contact cards are rewritten.
 function toPlainContent(content) {
     if (!content || typeof content !== 'object') return null;
     const caption = mediaCaption(content);
@@ -49,14 +51,18 @@ function toPlainContent(content) {
             ...(caption ? { caption } : {}),
         };
     }
-    return caption ? { text: caption } : null;
+    return null;
+}
+
+function isMediaContactCard(content) {
+    return Boolean(content && typeof content === 'object' && (content.image || content.video));
 }
 
 function installClientModeSendGate(sock) {
     if (!sock || typeof sock.sendInteractiveContactCard !== 'function' || sock[GATE_INSTALLED]) return false;
     const original = sock.sendInteractiveContactCard.bind(sock);
     sock.sendInteractiveContactCard = async (jid, content, options) => {
-        if (isIOSMode()) {
+        if (isIOSMode() && isMediaContactCard(content)) {
             const plain = toPlainContent(content);
             if (plain) return sock.sendMessage(jid, plain, options);
         }
@@ -71,6 +77,7 @@ module.exports = {
     getClientMode,
     setClientMode,
     isIOSMode,
+    isMediaContactCard,
     toPlainContent,
     installClientModeSendGate,
 };

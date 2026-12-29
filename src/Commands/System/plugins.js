@@ -1,4 +1,3 @@
-const { pluginsDB } = require('./plugin.js');
 const { formatBotDate } = require('../../Utils/timezone');
 
 module.exports = {
@@ -7,14 +6,15 @@ module.exports = {
     desc: 'List all installed external plugins',
     category: 'owner',
     ownerOnly: true,
-    usage: `${prefix}plugins`,
+    usage: `${global.prefix || '.'}plugins`,
 
     execute: async (sock, m, { reply }) => {
+        const { pluginsDB } = require('./plugin.js');
         const entries = Object.entries(pluginsDB);
 
         if (entries.length === 0) {
             return reply(
-                `╭─❍ *PLUGINS*\n│\n│ 𓄇 No external plugins installed\n│\n│ ⚉ Use .plugin <url> to install\n╰──────────────────`
+                `╭─❍ *PLUGINS*\n│\n│ 𓄇 No external plugins installed\n│\n│ ⚉ Use .plugin <url> or reply to plugin code\n╰──────────────────`
             );
         }
 
@@ -23,9 +23,12 @@ module.exports = {
         entries.forEach(([url, info], i) => {
             const date = formatBotDate(info.installedAt);
             msg += `│ ${i + 1}. *${info.name}*\n`;
-            msg += `│ ⎔ ${info.category}*\n`;
+            msg += `│ ⎔ ${info.category}\n`;
             msg += `| 📅 ${date}\n`;
-            msg += `│  ⇆  ${url.split('/').pop()?.slice(0, 40)}\n`;
+            const sourceLabel = info.source === 'code'
+                ? `code:${String(url).replace(/^code:/, '').slice(0, 16)}`
+                : String(url).split('/').pop()?.slice(0, 40) || String(url).slice(0, 40);
+            msg += `│  ⇆  ${sourceLabel}\n`;
             if (i < entries.length - 1) msg += `│\n`;
         });
 
