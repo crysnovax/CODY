@@ -19,6 +19,7 @@ function contactCardMedia(kind) {
     return {
         interactiveMessage: {
             header: {
+                title: 'ⓘ Media',
                 hasMediaAttachment: true,
                 [messageType]: {
                     mimetype: kind === 'video' ? 'video/mp4' : 'image/jpeg',
@@ -29,6 +30,7 @@ function contactCardMedia(kind) {
             },
             body: { text: 'View-once unlocked.' },
             footer: { text: 'vv • media' },
+            nativeFlowMessage: { buttons: [] },
         },
     };
 }

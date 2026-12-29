@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const Module = require('node:module');
 const socialDl = require('../src/Plugin/socialDl');
 const unid = require('../src/Commands/Downloader/unid');
 const facebook = require('../src/Commands/Downloader/Facebook');
@@ -36,14 +37,39 @@ test('Facebook and Instagram commands expose clean URL extraction', () => {
     assert.equal(instagram.findUrl('try https://www.instagram.com/reel/abc/'), 'https://www.instagram.com/reel/abc/');
 });
 
+function installPlogmeMock() {
+    const originalLoad = Module._load;
+    Module._load = function(request, parent, isMain) {
+        if (request === 'gitplog') {
+            return {
+                generateWAMessageContent: async ({ image, video, mimetype }) => {
+                    const type = image !== undefined ? 'image' : 'video';
+                    return { [type + 'Message']: { uploaded: true, mimetype } };
+                },
+                generateWAMessageFromContent: (jid, content, options = {}) => ({
+                    key: { id: 'interactive-media-id' },
+                    message: options.quoted && content.interactiveMessage
+                        ? { interactiveMessage: { ...content.interactiveMessage, contextInfo: { stanzaId: options.quoted.key?.id } } }
+                        : content
+                })
+            };
+        }
+        return originalLoad.call(this, request, parent, isMain);
+    };
+    return () => { Module._load = originalLoad; };
+}
+
 test('YouTube commands send buffers returned by social-dl', async () => {
     const original = socialDl.downloadYouTube;
+    const restorePlogme = installPlogmeMock();
     const calls = [];
-    const cards = [];
+    const relayed = [];
     const sent = [];
     const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
         sendMessage: async (...args) => sent.push(args),
-        sendInteractiveContactCard: async (...args) => { cards.push(args); return { key: { id: `card-${cards.length}` } }; }
+        relayMessage: async (...args) => { relayed.push(args); return { key: { id: `card-${relayed.length}` } }; }
     };
     socialDl.downloadYouTube = async (url, options = {}) => {
         calls.push({ url, options });
@@ -52,21 +78,24 @@ test('YouTube commands send buffers returned by social-dl', async () => {
     try {
         const message = { chat: 'x', key: {} };
         await youtube.sendFromSocialDl(sock, message, 'https://youtu.be/abc12345678');
-        assert.deepEqual(cards[0][1].video, Buffer.from('video'));
-        assert.equal(cards[0][1].title, 'ⓘ YouTube');
+        assert.equal(relayed[0][0], 'x');
+        assert.equal(relayed[0][1].interactiveMessage.header.videoMessage.mimetype, 'video/mp4');
+        assert.equal(relayed[0][1].interactiveMessage.header.title, 'ⓘ YouTube');
 
         await youtube.sendFromSocialDl(sock, message, 'https://youtu.be/abc12345678', true);
         assert.deepEqual(sent[0][1].audio, Buffer.from('audio'));
 
         await youtubeStream.execute(sock, message, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
-        assert.deepEqual(cards[1][1].video, Buffer.from('video'));
+        assert.equal(relayed[1][0], 'x');
+        assert.equal(relayed[1][1].interactiveMessage.header.videoMessage.mimetype, 'video/mp4');
 
         await youtubeAudio.execute({ ...sock, sendPresenceUpdate: async () => {} }, message, { args: ['https://youtu.be/abc12345678'], reply: async () => {} });
         assert.deepEqual(sent[1][1].audio, Buffer.from('audio'));
-        assert.equal(cards.length, 2);
+        assert.equal(relayed.length, 2);
         assert.equal(calls.length, 4);
     } finally {
         socialDl.downloadYouTube = original;
+        restorePlogme();
     }
 });
 
@@ -75,6 +104,7 @@ test('TikTok commands send the buffer returned by social-dl', async () => {
     const tiktok = require('../src/Commands/Downloader/Tikd');
     const ttld = require('../src/Commands/Downloader/ttld');
     const original = socialDl.downloadTikTok;
+    const restorePlogme = installPlogmeMock();
     const calls = [];
     socialDl.downloadTikTok = async url => {
         calls.push(url);
@@ -82,23 +112,26 @@ test('TikTok commands send the buffer returned by social-dl', async () => {
     };
     try {
         const sent = [];
-        const cards = [];
+        const relayed = [];
         const sock = {
+            user: { id: 'bot@s.whatsapp.net' },
+            waUploadToServer: async () => {},
             sendMessage: async (...args) => {
                 sent.push(args);
                 return { key: { id: 'progress' } };
             },
-            sendInteractiveContactCard: async (...args) => { cards.push(args); return { key: { id: `card-${cards.length}` } }; }
+            relayMessage: async (...args) => { relayed.push(args); return { key: { id: `card-${relayed.length}` } }; }
         };
         await tiktok.execute(sock, { chat: 'x', key: {} }, { args: ['https://www.tiktok.com/@user/video/123456789'], reply: async () => {} });
         await ttld.execute(sock, { chat: 'x', key: {} }, { args: ['https://www.tiktok.com/@user/video/123456789'], prefix: '.', reply: async () => {} });
         assert.equal(calls.length, 2);
         assert.equal(sent.filter(args => args[1]?.video).length, 0);
-        assert.equal(cards.length, 2);
-        assert.ok(cards.every(args => Buffer.isBuffer(args[1]?.video)));
-        assert.ok(cards.every(args => args[1].title === 'ⓘ TikTok'));
-        assert.deepEqual(cards[0][1].video, Buffer.from('tiktok-video'));
+        assert.equal(relayed.length, 2);
+        assert.ok(relayed.every(args => args[1].interactiveMessage?.header?.videoMessage));
+        assert.ok(relayed.every(args => args[1].interactiveMessage.header.title === 'ⓘ TikTok'));
+        assert.equal(relayed[0][1].interactiveMessage.header.videoMessage.mimetype, 'video/mp4');
     } finally {
         socialDl.downloadTikTok = original;
+        restorePlogme();
     }
 });

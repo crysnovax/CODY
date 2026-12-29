@@ -4,26 +4,40 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Module = require('node:module');
 
+const uploadedMedia = [];
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
     if (request === 'gitplog') {
         return {
             downloadContentFromMessage: async function* () { yield Buffer.from('view-once-bytes'); },
+            generateWAMessageContent: async ({ image, video, mimetype }) => {
+                const type = image !== undefined ? 'image' : 'video';
+                const media = image !== undefined ? image : video;
+                uploadedMedia.push({ type, media, mimetype });
+                return { [type + 'Message']: { uploaded: Buffer.from(media).toString('base64'), mimetype } };
+            },
+            generateWAMessageFromContent: (jid, content, options = {}) => {
+                const message = options.quoted && content.interactiveMessage
+                    ? { interactiveMessage: { ...content.interactiveMessage, contextInfo: { stanzaId: options.quoted.key?.id } } }
+                    : content;
+                return { key: { id: 'interactive-media-id' }, message };
+            },
         };
     }
     return originalLoad.call(this, request, parent, isMain);
 };
 const vv = require('../src/Commands/Converter/view-once');
-Module._load = originalLoad;
 
 async function invoke(message, command = '.vv', useSocketDownloader = false) {
     const sent = [];
-    const cards = [];
+    const relayed = [];
     const replies = [];
     let socketDownloads = 0;
     const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
         sendMessage: async (...args) => { sent.push(args); return {}; },
-        sendInteractiveContactCard: async (...args) => { cards.push(args); return {}; },
+        relayMessage: async (...args) => { relayed.push(args); return { key: { id: 'interactive-media-id' } }; },
         ev: { on() {} },
     };
     if (useSocketDownloader) {
@@ -42,7 +56,7 @@ async function invoke(message, command = '.vv', useSocketDownloader = false) {
     await vv.execute(sock, m, {
         args: [], prefix: '.', reply: async text => replies.push(text),
     });
-    return { sent, cards, replies, socketDownloads };
+    return { sent, relayed, replies, socketDownloads };
 }
 
 test('vv unlocks a view-once text message', async () => {
@@ -70,39 +84,47 @@ test('vv resends view-once documents with filename and MIME type', async () => {
     assert.equal(replies.length, 0);
 });
 
-test('vv uses interactive contact cards for images and videos in the source chat', async () => {
+test('vv sends interactive media cards for images and videos in the source chat', async () => {
     for (const [key, expectedKey] of [['imageMessage', 'image'], ['videoMessage', 'video']]) {
-        const { cards } = await invoke({ viewOnceMessageV2: { message: { [key]: { mimetype: 'application/octet-stream' } } } });
-        assert.equal(cards.length, 1);
-        assert.equal(cards[0][0], 'test-group@g.us');
-        assert.equal(cards[0][1][expectedKey].toString(), 'view-once-bytes');
-        assert.equal(cards[0][1].title, 'CODY AI V2.0');
-        assert.equal(cards[0][1].body, 'View-once unlocked.');
-        assert.equal(cards[0][1].footer, key === 'videoMessage' ? 'vv • video' : 'vv • img');
-        assert.equal(cards[0][2].quoted.body, '.vv');
+        const { relayed, sent } = await invoke({ viewOnceMessageV2: { message: { [key]: { mimetype: 'application/octet-stream' } } } });
+        assert.equal(sent.length, 0);
+        assert.equal(relayed.length, 1);
+        assert.equal(relayed[0][0], 'test-group@g.us');
+        const interactive = relayed[0][1].interactiveMessage;
+        assert.equal(interactive.header.hasMediaAttachment, true);
+        assert.equal(interactive.header.title, 'ⓘ CODY AI V2.0');
+        assert.equal(Buffer.from(interactive.header[`${expectedKey}Message`].uploaded, 'base64').toString(), 'view-once-bytes');
+        assert.equal(interactive.body.text, 'View-once unlocked.');
+        assert.equal(interactive.footer.text, key === 'videoMessage' ? 'vv • video' : 'vv • img');
+        assert.deepEqual(interactive.nativeFlowMessage, { buttons: [] });
+        assert.equal(interactive.contextInfo.stanzaId, 'command-1');
+        assert.equal(relayed[0][2].messageId, 'interactive-media-id');
     }
 });
 
 test('vv uses the socket-level downloader for media envelopes', async () => {
-    const { cards, socketDownloads } = await invoke(
+    const { relayed, socketDownloads } = await invoke(
         { viewOnceMessageV2: { message: { imageMessage: {} } } },
         '.vv',
         true
     );
     assert.equal(socketDownloads, 1);
-    assert.equal(cards[0][1].image.toString(), 'socket-downloaded-bytes');
+    const interactive = relayed[0][1].interactiveMessage;
+    assert.equal(Buffer.from(interactive.header.imageMessage.uploaded, 'base64').toString(), 'socket-downloaded-bytes');
 });
 
 test('vv uses getQuotedMessage download for stripped direct view-once media', async () => {
-    const cards = [];
+    const relayed = [];
     const original = { imageMessage: { mimetype: 'image/jpeg', viewOnce: true } };
     const recovered = {
         message: original,
         download: async () => Buffer.from('recovered-bytes')
     };
     const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
         sendMessage: async () => {},
-        sendInteractiveContactCard: async (...args) => { cards.push(args); },
+        relayMessage: async (...args) => { relayed.push(args); },
         ev: { on() {} }
     };
     const m = {
@@ -116,8 +138,9 @@ test('vv uses getQuotedMessage download for stripped direct view-once media', as
 
     await vv.execute(sock, m, { args: [], prefix: '.', reply: async text => { throw new Error(text); } });
 
-    assert.equal(cards[0][0], 'test-group@g.us');
-    assert.equal(cards[0][1].image.toString(), 'recovered-bytes');
+    assert.equal(relayed[0][0], 'test-group@g.us');
+    const interactive = relayed[0][1].interactiveMessage;
+    assert.equal(Buffer.from(interactive.header.imageMessage.uploaded, 'base64').toString(), 'recovered-bytes');
 });
 
 test('vvp sends recovered view-once text directly to the requester', async () => {
@@ -127,22 +150,23 @@ test('vvp sends recovered view-once text directly to the requester', async () =>
 
 test('vvp sends the original downloaded image/video card to the requester DM, not the source chat', async () => {
     for (const [key, field] of [['imageMessage', 'image'], ['videoMessage', 'video']]) {
-        const { cards, sent } = await invoke(
+        const { relayed, sent } = await invoke(
             { viewOnceMessageV2: { message: { [key]: { mimetype: 'application/octet-stream' } } } },
             '.vvp'
         );
-        assert.equal(cards.length, 1);
-        assert.equal(cards[0][0], 'user@s.whatsapp.net');
-        assert.equal(cards[0][1][field].toString(), 'view-once-bytes');
-        assert.equal(cards[0][1].footer, key === 'videoMessage' ? 'vv • video' : 'vv • img');
-        assert.deepEqual(cards[0][2], {});
+        assert.equal(relayed.length, 1);
+        assert.equal(relayed[0][0], 'user@s.whatsapp.net');
+        const interactive = relayed[0][1].interactiveMessage;
+        assert.equal(Buffer.from(interactive.header[`${field}Message`].uploaded, 'base64').toString(), 'view-once-bytes');
+        assert.equal(interactive.footer.text, key === 'videoMessage' ? 'vv • video' : 'vv • img');
+        assert.equal(interactive.contextInfo, undefined);
         assert.equal(sent[0][0], 'test-group@g.us');
         assert.equal(sent[0][1].react.text, '✅');
     }
 });
 
 test('vvp puts the recovered media bytes into the requester DM card', async () => {
-    const cards = [];
+    const relayed = [];
     const sent = [];
     const source = { imageMessage: { mimetype: 'image/jpeg', viewOnce: true } };
     const recovered = {
@@ -150,8 +174,10 @@ test('vvp puts the recovered media bytes into the requester DM card', async () =
         download: async () => Buffer.from('actual-recovered-image-bytes'),
     };
     const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
         sendMessage: async (...args) => { sent.push(args); return {}; },
-        sendInteractiveContactCard: async (...args) => { cards.push(args); return {}; },
+        relayMessage: async (...args) => { relayed.push(args); return {}; },
         ev: { on() {} },
     };
     const m = {
@@ -165,10 +191,11 @@ test('vvp puts the recovered media bytes into the requester DM card', async () =
 
     await vv.execute(sock, m, { args: [], prefix: '.', reply: async text => { throw new Error(text); } });
 
-    assert.equal(cards.length, 1);
-    assert.equal(cards[0][0], 'user@s.whatsapp.net');
-    assert.equal(cards[0][1].image.toString(), 'actual-recovered-image-bytes');
-    assert.deepEqual(cards[0][2], {});
+    assert.equal(relayed.length, 1);
+    assert.equal(relayed[0][0], 'user@s.whatsapp.net');
+    const interactive = relayed[0][1].interactiveMessage;
+    assert.equal(Buffer.from(interactive.header.imageMessage.uploaded, 'base64').toString(), 'actual-recovered-image-bytes');
+    assert.equal(interactive.contextInfo, undefined);
     assert.equal(sent[0][0], 'test-group@g.us');
 });
 

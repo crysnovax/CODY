@@ -6,7 +6,7 @@ const { stripBotMarkerDeep, stripQuotedDeep } = require('../../Plugin/antiText')
 const { isViewOnce, unwrap: unwrapShared, findMedia: findSharedMedia } = require('../../Plugin/viewOnce');
 const { recoverMessageByKey } = require('../../Plugin/messageRecovery');
 const { mediaPayloadScore } = require('../../Plugin/messageCache');
-const { isIOSMode } = require('../../Plugin/clientMode');
+const { sendInteractiveMedia } = require('../../Plugin/interactiveMedia');
 
 const DATA_FILE = path.join(__dirname, '../../../database/vv-reactions.json');
 const AUTOVV_FILE = path.join(__dirname, '../../../database/autovv.json');
@@ -118,13 +118,18 @@ function buildMediaPayload(type, buffer, media, caption) {
 
 async function sendUnlockedMedia(sock, targetJid, type, buffer, payload, options) {
   const mediaField = type === 'imageMessage' ? 'image' : type === 'videoMessage' ? 'video' : null;
-  if (mediaField && !isIOSMode() && typeof sock?.sendInteractiveContactCard === 'function') {
-    await sock.sendInteractiveContactCard(targetJid, {
-      title: 'CODY AI V2.0',
+  if (mediaField) {
+    await sendInteractiveMedia(sock, targetJid, {
+      type: mediaField,
+      media: buffer,
+      mimetype: payload?.mimetype,
+      title: 'ⓘ CODY AI V2.0',
       body: 'View-once unlocked.',
-      [mediaField]: buffer,
       footer: type === 'videoMessage' ? 'vv • video' : 'vv • img',
-    }, options);
+      quoted: options?.quoted,
+      fallbackCaption: payload?.caption,
+      fallbackExtra: payload?.gifPlayback ? { gifPlayback: true } : undefined,
+    });
     return;
   }
   await sock.sendMessage(targetJid, payload, options);

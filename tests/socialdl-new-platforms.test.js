@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { writeFile } = require('node:fs/promises');
+const Module = require('node:module');
 const { fromBuffer } = require('file-type');
 const socialDl = require('../src/Plugin/socialDl');
 const carouselMessage = require('../src/Plugin/socialDlCarousel');
@@ -29,11 +30,35 @@ function mockSock() {
     return {
         sent,
         sock: {
+            user: { id: 'bot@s.whatsapp.net' },
+            waUploadToServer: async () => {},
             sendPresenceUpdate: async () => {},
             sendMessage: async (...args) => { sent.push(args); return { key: { id: `sent-${sent.length}` } }; },
-            sendInteractiveContactCard: async (...args) => { sent.push(args); return { key: { id: `card-${sent.length}` } }; }
+            relayMessage: async (...args) => { sent.push(args); return { key: { id: `card-${sent.length}` } }; }
         }
     };
+}
+
+function installPlogmeMock() {
+    const originalLoad = Module._load;
+    Module._load = function(request, parent, isMain) {
+        if (request === 'gitplog') {
+            return {
+                generateWAMessageContent: async ({ image, video, mimetype }) => {
+                    const type = image !== undefined ? 'image' : 'video';
+                    return { [type + 'Message']: { uploaded: true, mimetype } };
+                },
+                generateWAMessageFromContent: (jid, content, options = {}) => ({
+                    key: { id: 'interactive-media-id' },
+                    message: options.quoted && content.interactiveMessage
+                        ? { interactiveMessage: { ...content.interactiveMessage, contextInfo: { stanzaId: options.quoted.key?.id } } }
+                        : content
+                })
+            };
+        }
+        return originalLoad.call(this, request, parent, isMain);
+    };
+    return () => { Module._load = originalLoad; };
 }
 
 test('new platform command URL parsers recognize their provider links', () => {
@@ -189,39 +214,52 @@ test('generic sender sends photo results as images instead of video buffers', as
 });
 
 test('generic sender sends downloaded MP4s with the interactive provider and username card', async () => {
+    const restorePlogme = installPlogmeMock();
     const message = { chat: 'chat', key: { id: 'quoted-video' } };
     const media = { buffer: Buffer.from('mp4-bytes'), mimetype: 'video/mp4', mediaType: 'video', author: 'creator' };
-    const calls = [];
+    const relayed = [];
     const sock = {
-        sendInteractiveContactCard: async (...args) => { calls.push(args); return { key: { id: 'interactive-video' } }; },
-        sendMessage: async () => { throw new Error('MP4 should use the interactive contact card'); }
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
+        relayMessage: async (...args) => { relayed.push(args); return { key: { id: 'interactive-video' } }; },
+        sendMessage: async () => { throw new Error('MP4 should use the interactive media card'); }
     };
-    const result = await socialDl.sendDownloadedMedia(sock, message, media, '🎵 *TikTok Downloader*');
-    assert.deepEqual(result, { sent: 1, total: 1, failed: 0, interactive: true });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0][0], message.chat);
-    assert.deepEqual(calls[0][1], {
-        title: 'ⓘ TikTok',
-        body: '@creator',
-        video: media.buffer,
-        footer: 'Cody AI ⚉ • crysnovax.com',
-        buttonParams: {
-            signup_id: 'test-signup-001',
-            subscription_timestamp: '1793181029',
-            promo_code: 'TEST_ONLY'
-        }
-    });
-    assert.deepEqual(calls[0][2], { quoted: message });
+    try {
+        const result = await socialDl.sendDownloadedMedia(sock, message, media, '🎵 *TikTok Downloader*');
+        assert.deepEqual(result, { sent: 1, total: 1, failed: 0, interactive: true });
+        assert.equal(relayed.length, 1);
+        assert.equal(relayed[0][0], message.chat);
+        const interactive = relayed[0][1].interactiveMessage;
+        assert.equal(interactive.header.hasMediaAttachment, true);
+        assert.equal(interactive.header.title, 'ⓘ TikTok');
+        assert.equal(interactive.header.videoMessage.mimetype, 'video/mp4');
+        assert.equal(interactive.body.text, '@creator');
+        assert.equal(interactive.footer.text, 'Cody AI ⚉ • crysnovax.com');
+        assert.deepEqual(interactive.nativeFlowMessage, { buttons: [] });
+        assert.equal(interactive.contextInfo.stanzaId, 'quoted-video');
+        assert.equal(relayed[0][2].messageId, 'interactive-media-id');
+    } finally {
+        restorePlogme();
+    }
 });
 
 test('interactive downloader video does not duplicate an existing @ prefix', async () => {
+    const restorePlogme = installPlogmeMock();
     let card;
-    const sock = { sendInteractiveContactCard: async (_chat, content) => { card = content; } };
-    await socialDl.sendInteractiveDownloaderVideo(sock, { chat: 'chat' }, {
-        buffer: Buffer.from('mp4-bytes'), author: '@creator'
-    }, { provider: 'TikTok' });
-    assert.equal(card.body, '@creator');
-    assert.equal(card.footer, 'Cody AI ⚉ • crysnovax.com');
+    const sock = {
+        user: { id: 'bot@s.whatsapp.net' },
+        waUploadToServer: async () => {},
+        relayMessage: async (_chat, content) => { card = content.interactiveMessage; }
+    };
+    try {
+        await socialDl.sendInteractiveDownloaderVideo(sock, { chat: 'chat' }, {
+            buffer: Buffer.from('mp4-bytes'), author: '@creator'
+        }, { provider: 'TikTok' });
+        assert.equal(card.body.text, '@creator');
+        assert.equal(card.footer.text, 'Cody AI ⚉ • crysnovax.com');
+    } finally {
+        restorePlogme();
+    }
 });
 
 test('YouTube URL downloader delegates MP4 delivery to the shared sender', async () => {
@@ -353,23 +391,29 @@ test('new social-dl platform commands recognize their provider links', () => {
 });
 
 test('new social-dl platform commands use universal save and deliver video media', async () => {
-    for (const [name, label, url] of shortDramaCommands) {
-        const { command, restore } = loadWithStub(`../src/Commands/Downloader/${name}`, 'downloadUniversal', async (suppliedUrl, options) => {
-            assert.equal(suppliedUrl, url);
-            assert.deepEqual(options, { quality: 'best', lan: 'en' });
-            return { buffer: Buffer.from(`${name}-video`), title: `${label} episode`, author: `@${name}`, platform: name === 'reelshort' ? 'anydrama' : name, mimetype: 'video/mp4', extension: 'mp4', mediaType: 'video' };
-        });
-        const { sock, sent } = mockSock();
-        const replies = [];
-        try {
-            await command.execute(sock, { chat: 'chat', key: {} }, { args: [url, '--best', '--lan', 'en'], reply: async value => replies.push(value) });
-            const video = sent.find(([, payload]) => payload.video);
-            assert.ok(video, `${name} should send an interactive video payload`);
-            assert.deepEqual(video[1].video, Buffer.from(`${name}-video`));
-            assert.equal(video[1].title, `ⓘ ${name === 'reelshort' ? 'AnyDrama' : label}`);
-            assert.equal(video[1].body, `@${name}`);
-            assert.deepEqual(replies, []);
-        } finally { restore(); }
+    const restorePlogme = installPlogmeMock();
+    try {
+        for (const [name, label, url] of shortDramaCommands) {
+            const { command, restore } = loadWithStub(`../src/Commands/Downloader/${name}`, 'downloadUniversal', async (suppliedUrl, options) => {
+                assert.equal(suppliedUrl, url);
+                assert.deepEqual(options, { quality: 'best', lan: 'en' });
+                return { buffer: Buffer.from(`${name}-video`), title: `${label} episode`, author: `@${name}`, platform: name === 'reelshort' ? 'anydrama' : name, mimetype: 'video/mp4', extension: 'mp4', mediaType: 'video' };
+            });
+            const { sock, sent } = mockSock();
+            const replies = [];
+            try {
+                await command.execute(sock, { chat: 'chat', key: {} }, { args: [url, '--best', '--lan', 'en'], reply: async value => replies.push(value) });
+                const video = sent.find(([, payload]) => payload.interactiveMessage?.header?.videoMessage);
+                assert.ok(video, `${name} should send an interactive video payload`);
+                const interactive = video[1].interactiveMessage;
+                assert.equal(interactive.header.videoMessage.mimetype, 'video/mp4');
+                assert.equal(interactive.header.title, `ⓘ ${name === 'reelshort' ? 'AnyDrama' : label}`);
+                assert.equal(interactive.body.text, `@${name}`);
+                assert.deepEqual(replies, []);
+            } finally { restore(); }
+        }
+    } finally {
+        restorePlogme();
     }
 });
 

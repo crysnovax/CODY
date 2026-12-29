@@ -3,6 +3,7 @@
 const axios = require('axios');
 const sharp = require('sharp');
 const { isIP } = require('node:net');
+const { sendInteractiveMedia } = require('../../Plugin/interactiveMedia');
 
 const API_ROOT = 'https://api.lodearink.name.ng/photoflux/video';
 const IMAGE_UPLOAD_API = 'https://api.lodearink.name.ng/upload/image/url';
@@ -455,16 +456,13 @@ module.exports = {
                 ? `${prompt.slice(0, 177)}...`
                 : prompt;
 
-            await sock.sendInteractiveContactCard(m.chat, {
-                title: 'Cody AI ⚉',
+            await sendInteractiveMedia(sock, m.chat, {
+                type: 'video',
+                media: { url: videoUrl },
+                title: 'ⓘ Cody AI ⚉',
                 body: `*Video generated*\n\n_${cardPrompt}_`,
-                video: { url: videoUrl },
                 footer: 'Cody AI • crysnovax.com',
-                buttonParams: {
-                    signup_id: 'test-signup-001',
-                    subscription_timestamp: '1793181029',
-                    promo_code: 'TEST_ONLY'
-                }
+                fallbackCaption: `*Video generated*\n\n_${cardPrompt}_`
             });
 
             await reportProgress('Video generated and sent.');
