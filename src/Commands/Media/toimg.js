@@ -52,7 +52,24 @@ function findStickerAudio(target) {
     for (const wrapper of wrappers) {
         if (wrapper?.audioMessage) return { kind: 'message', value: wrapper.audioMessage }
     }
-    return null
+
+    // Fallback for audio stickers that nest the audio in a different envelope.
+    const seen = new WeakSet();
+    const search = (value, depth = 0) => {
+        if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return null;
+        seen.add(value);
+        if (value.stickerAudio) return { kind: 'attachment', value: value.stickerAudio };
+        if (value.audioMessage) return { kind: 'message', value: value.audioMessage };
+        if (value.stickerMessage?.audioMessage) return { kind: 'message', value: value.stickerMessage.audioMessage };
+        if (value.stickerMessage?.stickerAudio) return { kind: 'attachment', value: value.stickerMessage.stickerAudio };
+        if (value.stickerMessage?.audio) return { kind: 'attachment', value: value.stickerMessage.audio };
+        for (const child of Object.values(value)) {
+            const found = search(child, depth + 1);
+            if (found) return found;
+        }
+        return null;
+    };
+    return search(target);
 }
 
 function decodeDataUri(value) {
