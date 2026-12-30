@@ -19,7 +19,11 @@ const PROTECTED_PATHS = [
     'vendor',
     '.env',
     'auth_info_baileys',
-    'creds.json'
+    'creds.json',
+    'src/Commands/Plugins',
+    'src/Commands/Plugins/',
+    'Commands/Plugins',
+    'plugins'
 ];
 
 const safeFs = {

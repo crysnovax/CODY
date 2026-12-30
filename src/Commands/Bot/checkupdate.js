@@ -34,7 +34,11 @@ const PROTECTED_PATHS = [
     '.wrangler/',
     'auth_info_baileys',
     'creds.json',
-    'package-lock.json'
+    'package-lock.json',
+    'src/Commands/Plugins',
+    'src/Commands/Plugins/',
+    'Commands/Plugins',
+    'plugins'
 ];
 
 function isProtected(filePath) {

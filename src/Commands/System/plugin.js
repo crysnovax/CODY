@@ -42,7 +42,9 @@ const looksLikePluginCode = (text) => {
     if (code.length < 30) return false;
     if (!/(?:module\.exports|exports\.)/.test(code)) return false;
     const meta = parsePluginMeta(code);
-    return Boolean(meta.name && meta.hasExecute);
+    // Obfuscated plugins may not expose `execute` statically. Accept them
+    // when a command name is visible; the command shape is checked at load.
+    return Boolean(meta.name);
 };
 
 const fetchUrl = (url, redirects = 0) => {
@@ -89,9 +91,6 @@ const installSource = async ({ code, key, url, source }) => {
     const meta = parsePluginMeta(cleanCode);
     if (!meta.name) {
         return { success: false, error: 'No command name found in plugin' };
-    }
-    if (!meta.hasExecute) {
-        return { success: false, error: 'No execute function found in plugin' };
     }
 
     const dbKey = url || key || `code:${crypto.createHash('sha256').update(cleanCode).digest('hex').slice(0, 16)}`;
