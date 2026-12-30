@@ -23,14 +23,45 @@ function unwrapMessage(target) {
     return current
 }
 
+function isAudioMediaObject(value) {
+    if (!value || typeof value !== 'object' || Buffer.isBuffer(value)) return false
+    if (value.audioMessage) return true
+    if (value.directPath || value.mediaKey || value.fileEncSha256) return true
+    if (typeof value.mimetype === 'string' && /^audio\//i.test(value.mimetype)) return true
+    if (typeof value.url === 'string' && /whatsapp\.net|mmg\.whatsapp/i.test(value.url)) return true
+    return false
+}
+
+function audioSourceKind(value) {
+    if (isAudioMediaObject(value)) return 'message'
+    if (value && typeof value === 'object' && value.audioMessage && isAudioMediaObject(value.audioMessage)) return 'message'
+    return 'attachment'
+}
+
+function unwrapAudioValue(value) {
+    if (value && typeof value === 'object' && !Buffer.isBuffer(value) && value.audioMessage && isAudioMediaObject(value.audioMessage)) {
+        return value.audioMessage
+    }
+    return value
+}
+
 function findStickerAudio(target) {
     const message = unwrapMessage(target)
     const wrappers = [target, target?.msg, target?.message, target?.fakeObj?.message, message]
     for (const wrapper of wrappers) {
         if (!wrapper || typeof wrapper !== 'object') continue
-        if (wrapper.stickerAudio) return { kind: 'attachment', value: wrapper.stickerAudio }
-        if (wrapper.stickerMessage?.stickerAudio) return { kind: 'attachment', value: wrapper.stickerMessage.stickerAudio }
-        if (wrapper.stickerMessage?.audio) return { kind: 'attachment', value: wrapper.stickerMessage.audio }
+        if (wrapper.stickerAudio) {
+            const value = unwrapAudioValue(wrapper.stickerAudio)
+            return { kind: audioSourceKind(wrapper.stickerAudio) === 'message' ? 'message' : (isAudioMediaObject(wrapper.stickerAudio) ? 'message' : 'attachment'), value }
+        }
+        if (wrapper.stickerMessage?.stickerAudio) {
+            const value = unwrapAudioValue(wrapper.stickerMessage.stickerAudio)
+            return { kind: isAudioMediaObject(wrapper.stickerMessage.stickerAudio) || isAudioMediaObject(value) ? 'message' : 'attachment', value }
+        }
+        if (wrapper.stickerMessage?.audio) {
+            const value = unwrapAudioValue(wrapper.stickerMessage.audio)
+            return { kind: isAudioMediaObject(wrapper.stickerMessage.audio) || isAudioMediaObject(value) ? 'message' : 'attachment', value }
+        }
         if (wrapper.stickerMessage?.audioMessage) return { kind: 'message', value: wrapper.stickerMessage.audioMessage }
     }
 
@@ -56,13 +87,23 @@ function findStickerAudio(target) {
     // Fallback for audio stickers that nest the audio in a different envelope.
     const seen = new WeakSet();
     const search = (value, depth = 0) => {
-        if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return null;
+        if (!value || typeof value !== 'object' || depth > 8 || seen.has(value)) return null;
         seen.add(value);
-        if (value.stickerAudio) return { kind: 'attachment', value: value.stickerAudio };
+        if (value.stickerAudio) {
+            const kind = audioSourceKind(value.stickerAudio) === 'message' ? 'message' : 'attachment';
+            return { kind, value: unwrapAudioValue(value.stickerAudio) };
+        }
         if (value.audioMessage) return { kind: 'message', value: value.audioMessage };
         if (value.stickerMessage?.audioMessage) return { kind: 'message', value: value.stickerMessage.audioMessage };
-        if (value.stickerMessage?.stickerAudio) return { kind: 'attachment', value: value.stickerMessage.stickerAudio };
-        if (value.stickerMessage?.audio) return { kind: 'attachment', value: value.stickerMessage.audio };
+        if (value.stickerMessage?.stickerAudio) {
+            const kind = audioSourceKind(value.stickerMessage.stickerAudio) === 'message' ? 'message' : 'attachment';
+            return { kind, value: unwrapAudioValue(value.stickerMessage.stickerAudio) };
+        }
+        if (value.stickerMessage?.audio) {
+            const kind = audioSourceKind(value.stickerMessage.audio) === 'message' ? 'message' : 'attachment';
+            return { kind, value: unwrapAudioValue(value.stickerMessage.audio) };
+        }
+        if (isAudioMediaObject(value)) return { kind: 'message', value };
         for (const child of Object.values(value)) {
             const found = search(child, depth + 1);
             if (found) return found;
@@ -91,10 +132,14 @@ async function downloadAudioMessage(sock, audioMessage) {
         if (downloaded.length) return downloaded
     }
     if (typeof sock?.downloadMediaMessage === 'function') {
-        try {
-            const downloaded = Buffer.from(await sock.downloadMediaMessage(audioMessage, 'buffer'))
-            if (downloaded.length) return downloaded
-        } catch {}
+        const candidates = [audioMessage]
+        if (audioMessage && !audioMessage.message) candidates.push({ message: { audioMessage } })
+        for (const candidate of candidates) {
+            try {
+                const downloaded = Buffer.from(await sock.downloadMediaMessage(candidate, 'buffer'))
+                if (downloaded.length) return downloaded
+            } catch {}
+        }
     }
 
     let downloadContentFromMessage
