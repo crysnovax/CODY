@@ -2709,11 +2709,6 @@ const AGENT_MAX_STEPS_HARD = 6;
 const AGENT_DONE_ACTIONS = new Set(['chat', 'clarify', 'ask_clarification', 'request_confirmation']);
 const AGENT_TERMINAL_ACTIONS = new Set(['send_file', 'make_pdf', 'zip', 'send_message', 'send_text', 'reply_to_message', 'send_media', 'make_poll', 'send_sticker', 'send_sticker_pack', 'group_status', 'group_status_all', 'kick', 'promote', 'demote', 'mute_user', 'unmute_user', 'mutesch', 'set_pp', 'group_pp', 'group_name', 'reload', 'restart', 'creator_contact', 'send_location', 'send_rich_response']);
 
-function isHighRiskTool(action) {
-    const info = agentRuntime.toolInfo(action);
-    return info.risk === 'high' && info.mutating === true;
-}
-
 function stepObservation(action, intent, result, captured) {
     const scrub = value => sanitizeMemoryContent(value).replace(/\s+/g, ' ').trim();
     const observation = {};
@@ -2758,7 +2753,6 @@ async function runAgentLoop(sock, m, opts, initialIntent, loopOptions = {}) {
         : (typeof opts.askAI === 'function' ? opts.askAI : askAI);
     const userRequest = String(opts.userRequest || '');
     const history = [];
-    const confirmed = loopOptions.confirmed === true || opts.confirmed === true;
     let currentIntent = initialIntent && typeof initialIntent === 'object' ? { ...initialIntent } : {};
     let lastResult = null;
     let lastCaptured = [];
@@ -2768,22 +2762,9 @@ async function runAgentLoop(sock, m, opts, initialIntent, loopOptions = {}) {
     while (stepsUsed < maxSteps) {
         const action = String(currentIntent.action || '').toLowerCase();
         if (!action) break;
-        if (isHighRiskTool(action) && confirmed !== true && currentIntent.dryRun !== true) {
-            const question = `⚠️ This needs your OK before I run \`${action}\`${currentIntent.path ? ` on \`${currentIntent.path}\`` : currentIntent.command ? ` (${currentIntent.command})` : ''}. Reply *yes* to confirm or *no* to cancel.`;
-            setPendingClarification(m?.chat || opts.chat, {
-                type: 'confirmation',
-                question,
-                intent: currentIntent,
-                request: userRequest.slice(0, 1200)
-            });
-            await baseReply(question);
-            return { handled: true, verified: false, confirmationRequired: true, steps: stepsUsed, history };
-        }
         const captured = [];
         const stepOpts = {
             ...opts,
-            confirmed,
-            requireConfirmation: true,
             reply: async value => { captured.push(String(value)); }
         };
         let result;
@@ -2991,10 +2972,6 @@ async function executeIntent(sock, m, opts, intent) {
         if (!authorization.ok) {
             await opts.reply?.(`_✘ ${authorization.error}_`);
             return { handled: true, verified: false, error: authorization.error, code: authorization.code };
-        }
-        if (opts.requireConfirmation === true && isHighRiskTool(action) && opts.confirmed !== true && intent.dryRun !== true) {
-            await opts.reply?.(`_⚠️ ${action} needs confirmation before it runs._`);
-            return { handled: true, verified: false, code: 'APPROVAL_REQUIRED', error: 'Confirmation required', confirmationRequired: true };
         }
         const plan = ['plan', 'make_plan'].includes(action) ? agentRuntime.makePlan(intent) : null;
         if (agentRuntime.isDryRun(intent, opts)) {
@@ -4822,7 +4799,8 @@ async function execute(sock, m, opts) {
                         : (isPlogmeInvocation ? body : text);
                     // A pending high-risk action waits for an explicit yes/no.
                     const pendingConfirmation = getPendingClarification(m.chat);
-                    if (pendingConfirmation?.type === 'confirmation' && pendingConfirmation.intent) {
+                    const pendingToolIntent = pendingConfirmation?.intent && !['request_confirmation', 'ask_clarification', 'clarify', 'chat'].includes(String(pendingConfirmation.intent.action || '').toLowerCase());
+                    if (pendingConfirmation?.type === 'confirmation' && pendingToolIntent) {
                         if (/^(?:yes|yeah|yep|yup|confirm|confirmed|ok|okay|do it|go ahead|proceed|approve|approved|sure)\b/i.test(requestText)) {
                             clearPendingClarification(m.chat);
                             const res = await runAgentLoop(sock, m, { ...agentOpts, userRequest: pendingConfirmation.request || requestText, messageContext, approved: true, confirmed: true }, pendingConfirmation.intent, { confirmed: true });
