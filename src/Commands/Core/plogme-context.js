@@ -1,19 +1,63 @@
 'use strict';
 
-// Passive context is intentionally process-local. It helps PLOGME understand
-// the live group conversation without creating a second durable chat history
-// or retaining raw WhatsApp/media envelopes.
+// Passive context helps PLOGME understand the live group conversation without
+// creating a second durable chat history or retaining raw WhatsApp/media
+// envelopes. It is kept in memory and mirrored to a small bounded JSON file so
+// a restart does not erase the last 30 minutes of conversation.
+const fs = require('fs');
+const path = require('path');
+
 const MAX_MESSAGES_PER_CHAT = 30;
 const MAX_TEXT_CHARS = 1200;
 const MAX_CHATS = 200;
 const TTL_MS = 30 * 60 * 1000;
+const DATA_DIR = path.join(process.cwd(), 'database');
+const STORE_FILE = path.join(DATA_DIR, 'plogme_passive.json');
 const chats = new Map();
+let loaded = false;
 
 function compact(value, max = MAX_TEXT_CHARS) {
     return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+function prune(bucket, now = Date.now()) {
+    const fresh = bucket.filter(item => now - item.ts <= TTL_MS);
+    bucket.splice(0, bucket.length, ...fresh.slice(-MAX_MESSAGES_PER_CHAT));
+    return bucket;
+}
+
+function ensureLoaded() {
+    if (loaded) return;
+    loaded = true;
+    try {
+        if (!fs.existsSync(STORE_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
+        const now = Date.now();
+        let entries = Object.entries(parsed && typeof parsed === 'object' ? parsed : {});
+        entries = entries
+            .map(([chat, bucket]) => [chat, Array.isArray(bucket) ? prune(bucket, now) : []])
+            .filter(([, bucket]) => bucket.length)
+            .slice(-MAX_CHATS);
+        for (const [chat, bucket] of entries.reverse()) chats.set(chat, bucket);
+    } catch {}
+}
+
+function persist() {
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        const data = {};
+        for (const [chat, bucket] of chats) {
+            const fresh = prune(bucket);
+            if (fresh.length) data[chat] = fresh;
+        }
+        const temp = `${STORE_FILE}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(temp, JSON.stringify(data));
+        fs.renameSync(temp, STORE_FILE);
+    } catch {}
+}
+
 function chatBucket(chat) {
+    ensureLoaded();
     const key = String(chat || '').trim();
     if (!key) return null;
     let bucket = chats.get(key);
@@ -22,12 +66,6 @@ function chatBucket(chat) {
         chats.set(key, bucket);
         while (chats.size > MAX_CHATS) chats.delete(chats.keys().next().value);
     }
-    return bucket;
-}
-
-function prune(bucket, now = Date.now()) {
-    const fresh = bucket.filter(item => now - item.ts <= TTL_MS);
-    bucket.splice(0, bucket.length, ...fresh.slice(-MAX_MESSAGES_PER_CHAT));
     return bucket;
 }
 
@@ -55,10 +93,12 @@ function record(message = {}) {
         } : null
     });
     prune(bucket);
+    persist();
     return true;
 }
 
 function getRecent(chat, limit = MAX_MESSAGES_PER_CHAT) {
+    ensureLoaded();
     const bucket = chats.get(String(chat || '').trim());
     if (!bucket) return [];
     prune(bucket);
@@ -92,12 +132,15 @@ function formatRecent(chat, limit = 24) {
 }
 
 function clear(chat) {
+    ensureLoaded();
     if (chat) chats.delete(String(chat));
     else chats.clear();
+    persist();
 }
 
 module.exports = {
     MAX_MESSAGES_PER_CHAT,
+    STORE_FILE,
     record,
     getRecent,
     getReplyChain,
