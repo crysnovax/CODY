@@ -84,13 +84,35 @@ function collectDatabaseFiles(root = process.cwd()) {
     walk(databaseDir);
     return database;
 }
+function collectPluginFiles(root = process.cwd()) {
+    const pluginsDir = path.join(root, 'src', 'Commands', 'Plugins');
+    const plugins = {};
+    if (!fs.existsSync(pluginsDir)) return plugins;
+    const walk = (directory, relativeDirectory = '') => {
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const relativePath = path.posix.join(relativeDirectory, entry.name);
+            const fullPath = path.join(directory, entry.name);
+            if (entry.isSymbolicLink()) continue;
+            if (entry.isDirectory()) { walk(fullPath, relativePath); continue; }
+            if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.js')) continue;
+            plugins[relativePath] = fs.readFileSync(fullPath, 'utf8');
+        }
+    };
+    walk(pluginsDir);
+    return plugins;
+}
 function collectBackupData(root = process.cwd()) {
     const envPath = path.join(root, '.env');
     const env = fs.existsSync(envPath) ? sanitizeEnvironment(fs.readFileSync(envPath, 'utf8')) : '';
-    return { database: collectDatabaseFiles(root), env, timestamp: Date.now() };
+    return { database: collectDatabaseFiles(root), plugins: collectPluginFiles(root), env, timestamp: Date.now() };
 }
 function isSafeDatabaseFilename(filename) {
     if (typeof filename !== 'string' || !filename.toLowerCase().endsWith('.json')) return false;
+    const segments = filename.split(/[\\/]/);
+    return segments.length > 0 && segments.every(segment => segment && segment !== '.' && segment !== '..' && !EXCLUDED_PATH_SEGMENTS.has(normalizedKey(segment)));
+}
+function isSafePluginFilename(filename) {
+    if (typeof filename !== 'string' || !filename.toLowerCase().endsWith('.js')) return false;
     const segments = filename.split(/[\\/]/);
     return segments.length > 0 && segments.every(segment => segment && segment !== '.' && segment !== '..' && !EXCLUDED_PATH_SEGMENTS.has(normalizedKey(segment)));
 }
@@ -128,8 +150,22 @@ function restoreBackupFiles(backupData, root = process.cwd()) {
         fs.writeFileSync(filePath, data, 'utf8');
         if (fs.readFileSync(filePath, 'utf8') !== data) throw new Error(`Verification failed for ${path.relative(databaseDir, filePath)}`);
     }
+    const pluginEntries = backupData.plugins && typeof backupData.plugins === 'object' && !Array.isArray(backupData.plugins) ? Object.entries(backupData.plugins) : [];
+    const pluginsDir = path.resolve(root, 'src', 'Commands', 'Plugins');
+    const pluginWrites = pluginEntries.filter(([filename]) => !isExcludedPath(filename)).map(([filename, content]) => {
+        if (!isSafePluginFilename(filename)) throw new Error(`Unsafe plugin filename: ${filename}`);
+        const filePath = path.resolve(pluginsDir, filename);
+        if (!filePath.startsWith(`${pluginsDir}${path.sep}`)) throw new Error(`Unsafe plugin filename: ${filename}`);
+        const data = typeof content === 'string' ? content : JSON.stringify(content);
+        return { filePath, data };
+    });
+    for (const { filePath, data } of pluginWrites) {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, data, 'utf8');
+        if (fs.readFileSync(filePath, 'utf8') !== data) throw new Error(`Verification failed for ${path.relative(pluginsDir, filePath)}`);
+    }
     const env = typeof backupData.env === 'string' ? mergeSafeEnvironment(backupData.env, root) : false;
-    return { dbCount: writes.length, env };
+    return { dbCount: writes.length, pluginCount: pluginWrites.length, env };
 }
 async function getBackupHistory(phone) {
     const response = await backupApiPost('/backup/history', { phone });
@@ -167,7 +203,7 @@ const backupCmd = {
                 backupSession.set(userId, current);
                 const result = response.data;
                 const envIncluded = Boolean(data.env);
-                await sendTable(sock, m.chat, '## ➲ Backup Version Saved', 'Cloudflare R2', [['📱 Phone', current.phone], ['🆔 Version', result.backupId], ['📅 Saved', formatBotDateTime(result.timestamp)], ['📂 Database JSON files', Object.keys(data.database).length], ['⚙️ Safe settings', envIncluded ? 'Included (secrets/session values omitted)' : 'No safe .env settings found'], ['🔐 Encryption', 'AES-256-GCM'], ['🧾 Session data', 'Excluded']], `${prefix}backup save creates another version; it does not overwrite history.`);
+                await sendTable(sock, m.chat, '## ➲ Backup Version Saved', 'Cloudflare R2', [['📱 Phone', current.phone], ['🆔 Version', result.backupId], ['📅 Saved', formatBotDateTime(result.timestamp)], ['📂 Database JSON files', Object.keys(data.database).length], ['🔌 Installed plugin files', Object.keys(data.plugins || {}).length], ['⚙️ Safe settings', envIncluded ? 'Included (secrets/session values omitted)' : 'No safe .env settings found'], ['🔐 Encryption', 'AES-256-GCM'], ['🧾 Session data', 'Excluded']], `${prefix}backup save creates another version; it does not overwrite history.`);
                 await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } }); return;
             } catch (error) { console.error('[BACKUP]', error.message); await sock.sendMessage(m.chat, { react: { text: '❔', key: m.key } }); return reply(`❌ Backup failed: ${commandError(error)}`); }
         }
@@ -221,7 +257,7 @@ const restoreCmd = {
                 const response = await backupApiPost('/restore/load', { phone: current.phone, backupId: selected.backupId });
                 if (!response.data?.data || typeof response.data.data !== 'object') throw new Error('No backup data received.');
                 const result = restoreBackupFiles(response.data.data);
-                await sendTable(sock, m.chat, '## ➲ Restore Complete', 'Selected version', [['📱 Phone', current.phone], ['🆔 Version', response.data.backupId || selected.backupId], ['📅 Saved', formatBotDateTime(response.data.timestamp || selected.timestamp)], ['📂 Database JSON files', result.dbCount], ['⚙️ Safe settings', result.env ? 'Merged; secrets/session values kept local' : 'No safe settings in this version'], ['🔐 Session data', 'Not included or restored'], ['🔄 Action', 'Restarting bot shortly']], 'Matching database JSON files are replaced. Files absent from the backup are left as they are.');
+                await sendTable(sock, m.chat, '## ➲ Restore Complete', 'Selected version', [['📱 Phone', current.phone], ['🆔 Version', response.data.backupId || selected.backupId], ['📅 Saved', formatBotDateTime(response.data.timestamp || selected.timestamp)], ['📂 Database JSON files', result.dbCount], ['🔌 Installed plugin files', result.pluginCount], ['⚙️ Safe settings', result.env ? 'Merged; secrets/session values kept local' : 'No safe settings in this version'], ['🔐 Session data', 'Not included or restored'], ['🔄 Action', 'Restarting bot shortly']], 'Matching database JSON files are replaced. Files absent from the backup are left as they are.');
                 await sock.sendMessage(m.chat, { react: { text: '✅', key: m.key } });
                 restoreSession.delete(userId);
                 require('../../Plugin/processControl').requestRestart('restore', 3000); return;
@@ -237,4 +273,4 @@ const restoreCmd = {
     }
 };
 module.exports = [backupCmd, restoreCmd];
-module.exports.helpers = { collectBackupData, collectDatabaseFiles, sanitizeEnvironment, sanitizeObject, isSafeDatabaseFilename, restoreBackupFiles, getBackupConfig, getBackupApiConfig };
+module.exports.helpers = { collectBackupData, collectDatabaseFiles, collectPluginFiles, sanitizeEnvironment, sanitizeObject, isSafeDatabaseFilename, isSafePluginFilename, restoreBackupFiles, getBackupConfig, getBackupApiConfig };
