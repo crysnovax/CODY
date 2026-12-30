@@ -460,12 +460,10 @@ module.exports = [
                     store,
                 });
 
-                await sock.sendMessage(m.chat, { react: { text: '🍃', key: m.key } });
-                if (!payload) return reply(`⊘ Could not resolve any real phone numbers in the blocklist.`);
+                if (!payload) return reply(`Could not resolve any real phone numbers in the blocked list.`);
                 await sock.sendMessage(m.chat, { contacts: payload }, { quoted: m });
-                if (unresolved) {
-                    return reply(`🚫 Sent ${payload.contacts.length} blocked contact(s). ${unresolved} entry/entries were skipped because their real phone number could not be resolved.`);
-                }
+                await sock.sendMessage(m.chat, { react: { text: '🍃', key: m.key } });
+                if (unresolved) return reply(`Sent ${payload.contacts.length} blocked contact(s); ${unresolved} list entr${unresolved === 1 ? 'y was' : 'ies were'} skipped because a real phone number could not be resolved.`);
                 return;
             } catch (err) {
                 await sock.sendMessage(m.chat, { react: { text: '🥵', key: m.key } });

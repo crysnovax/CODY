@@ -147,7 +147,7 @@ test('sudo list resolves a legacy stored LID instead of displaying its digits', 
     }
 });
 
-test('unmapped LIDs are omitted rather than misreported as phone numbers', async () => {
+test('blocklist sends contact cards like sudo and skips unresolved LIDs', async () => {
     const sock = makeSock({ blocklist: ['123456789012@lid'] });
     sock.signalRepository.lidMapping.getPNForLID = async () => null;
     sock.store.contacts.clear();

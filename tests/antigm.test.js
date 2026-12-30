@@ -55,6 +55,67 @@ test('SAVE_MODE blocks calls from unsaved contacts', async () => {
     }
 });
 
+test('SAVE_MODE blocks an unsaved direct message that only has a push name', async () => {
+    const before = allVars();
+    const calls = [];
+    try {
+        setVar('SAVE_MODE', true);
+        const sock = {
+            updateBlockStatus: async (jid, action) => calls.push(['block', jid, action]),
+            sendMessage: async () => ({}),
+        };
+        const store = { contacts: new Map([['555123@s.whatsapp.net', { id: '555123@s.whatsapp.net', notify: 'Stranger' }]]) };
+        const m = { key: { remoteJid: '555123@s.whatsapp.net', fromMe: false }, sender: '555123@s.whatsapp.net' };
+        const blocked = await savemode.handleSaveMode(sock, m, store);
+        assert.equal(blocked, true);
+        assert.deepEqual(calls, [['block', '555123@s.whatsapp.net', 'block']]);
+    } finally {
+        resetAll();
+        for (const [key, value] of Object.entries(before)) setVar(key, value);
+    }
+});
+
+test('SAVE_MODE does not block a contact saved in the address book', async () => {
+    const before = allVars();
+    const calls = [];
+    try {
+        setVar('SAVE_MODE', true);
+        const sock = {
+            updateBlockStatus: async (jid, action) => calls.push(['block', jid, action]),
+            sendMessage: async () => ({}),
+        };
+        const store = { contacts: new Map([['555123@s.whatsapp.net', { id: '555123@s.whatsapp.net', name: 'Friend' }]]) };
+        const m = { key: { remoteJid: '555123@s.whatsapp.net', fromMe: false }, sender: '555123@s.whatsapp.net' };
+        const blocked = await savemode.handleSaveMode(sock, m, store);
+        assert.equal(blocked, false);
+        assert.deepEqual(calls, []);
+    } finally {
+        resetAll();
+        for (const [key, value] of Object.entries(before)) setVar(key, value);
+    }
+});
+
+test('SAVE_MODE blocks an unsaved LID contact and resolves its phone number', async () => {
+    const before = allVars();
+    const calls = [];
+    try {
+        setVar('SAVE_MODE', true);
+        const sock = {
+            updateBlockStatus: async (jid, action) => calls.push(['block', jid, action]),
+            sendMessage: async () => ({}),
+            signalRepository: { lidMapping: { getPNForLID: async () => '555123@s.whatsapp.net' } },
+        };
+        const store = { contacts: new Map([['777888@lid', { id: '777888@lid', phoneNumber: '555123', notify: 'Stranger' }]]) };
+        const m = { key: { remoteJid: '777888@lid', fromMe: false }, sender: '777888@lid' };
+        const blocked = await savemode.handleSaveMode(sock, m, store);
+        assert.equal(blocked, true);
+        assert.deepEqual(calls, [['block', '777888@lid', 'block']]);
+    } finally {
+        resetAll();
+        for (const [key, value] of Object.entries(before)) setVar(key, value);
+    }
+});
+
 test('/play sends an audio/mpeg payload without a rich preview', () => {
     const source = fsSync.readFileSync(path.join(process.cwd(), 'src/Commands/Downloader/play.js'), 'utf8');
     assert.match(source, /'mimetype':'audio\/mpeg'/);

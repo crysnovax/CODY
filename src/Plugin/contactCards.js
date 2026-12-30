@@ -47,12 +47,16 @@ function escapeVcard(value) {
 
 async function createContactCards(sock, entries, { displayName = 'Contacts', store = null } = {}) {
     const contacts = [];
+    const items = [];
     const seenNumbers = new Set();
     let unresolved = 0;
 
     for (const entry of entries || []) {
         const identifiers = entryJids(entry).map(value => value.trim()).filter(Boolean);
         const storeContacts = matchingStoreContacts(sock, identifiers, store);
+        const displayNameFor = () => storeContacts
+            .map(contact => contact?.name || contact?.notify || contact?.verifiedName || contact?.pushName)
+            .find(name => typeof name === 'string' && name.trim())?.trim() || '';
         const candidates = [...identifiers];
         for (const contact of storeContacts) candidates.push(...entryJids(contact));
 
@@ -92,15 +96,20 @@ async function createContactCards(sock, entries, { displayName = 'Contacts', sto
         }
         if (digits.length < 7 || digits.length > 15) {
             unresolved++;
+            items.push({
+                jid: identifiers.find(value => normalizeJid(value).includes('@')) || identifiers[0] || '',
+                digits: '',
+                name: displayNameFor(),
+                resolved: false,
+            });
             continue;
         }
         if (seenNumbers.has(digits)) continue;
 
         seenNumbers.add(digits);
-        const savedName = storeContacts
-            .map(contact => contact?.name || contact?.notify || contact?.verifiedName || contact?.pushName)
-            .find(name => typeof name === 'string' && name.trim());
-        const name = escapeVcard(savedName?.trim() || `+${digits}`);
+        const savedName = displayNameFor();
+        items.push({ jid: identifiers.find(value => normalizeJid(value).includes('@')) || '', digits, name: savedName, resolved: true });
+        const name = escapeVcard(savedName || `+${digits}`);
         contacts.push({
             vcard: [
                 'BEGIN:VCARD',
@@ -115,6 +124,7 @@ async function createContactCards(sock, entries, { displayName = 'Contacts', sto
 
     return {
         payload: contacts.length ? { displayName, contacts } : null,
+        items,
         unresolved,
     };
 }
