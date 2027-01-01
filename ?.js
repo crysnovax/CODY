@@ -721,7 +721,11 @@ setupPromotionGuard(sock);
             }
 
             // ========== STORE MESSAGE WITH TIMESTAMP (48 HOUR TTL) ==========
-            if (mek.key?.remoteJid && mek.key?.id) {
+            // A routed edit must not replace the stored original. Modern edits
+            // are SecretEncryptedMessage payloads that need the original
+            // messageSecret to decrypt; overwriting it makes every later edit
+            // of the same message fail.
+            if (!mek.__codyEditRouted && mek.key?.remoteJid && mek.key?.id) {
                 storeBestMessage(customStore, mek);
             }
 

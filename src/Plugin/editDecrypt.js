@@ -70,11 +70,35 @@ function candidateJids(sock, message, targetKey) {
     return result;
 }
 
-async function loadOriginal(customStore, targetKey) {
-    if (!targetKey?.remoteJid || !targetKey?.id) return null;
-    if (typeof customStore?.loadMessage !== 'function') return null;
-    const stored = await customStore.loadMessage(targetKey.remoteJid, targetKey.id);
-    return stored || null;
+async function loadOriginal(customStore, targetKey, sourceKey, sock) {
+    const id = targetKey?.id || sourceKey?.id;
+    if (!id) return null;
+    // A private-chat edit key is built on the editor's device, where the chat
+    // JID is the bot's own number. The receiving-side key points at the real
+    // conversation, and older messages may also be stored under remoteJidAlt.
+    const remoteJids = [
+        sourceKey?.remoteJid,
+        sourceKey?.remoteJidAlt,
+        targetKey?.remoteJid,
+        targetKey?.remoteJidAlt
+    ].filter((jid, index, list) => jid && list.indexOf(jid) === index);
+    const unwrapStored = stored => {
+        if (!stored || typeof stored !== 'object') return stored;
+        return stored.key ? stored : (stored.message || stored);
+    };
+    for (const remoteJid of remoteJids) {
+        if (typeof customStore?.loadMessage === 'function') {
+            try {
+                const stored = unwrapStored(await customStore.loadMessage(remoteJid, id, sock));
+                if (stored) return stored;
+            } catch {}
+        }
+        try {
+            const stored = unwrapStored(customStore?.messages?.get?.(`${remoteJid}:${id}`));
+            if (stored) return stored;
+        } catch {}
+    }
+    return null;
 }
 
 function unwrapEditedMessage(decoded) {
@@ -93,7 +117,8 @@ async function decryptSecretEdit(message, customStore, sock) {
     if (Number(secretEnc.secretEncType) !== EDIT_TYPE) return false;
 
     const targetKey = secretEnc.targetMessageKey;
-    const original = await loadOriginal(customStore, targetKey).catch(() => null);
+    const sourceKey = message?.key || {};
+    const original = await loadOriginal(customStore, targetKey, sourceKey, sock).catch(() => null);
     const secret = findSecret(original);
     const payload = asBuffer(secretEnc.encPayload);
     const iv = asBuffer(secretEnc.encIv);
@@ -127,7 +152,6 @@ async function decryptSecretEdit(message, customStore, sock) {
                 // defaults can materialize fromMe as false. Preserve the
                 // authenticated edit identity so revocation uses a valid key
                 // for bot-sent edited messages.
-                const sourceKey = message.key || {};
                 const originalKey = original?.key || {};
                 // Keep the exact key that was stored for the original
                 // message. Moderation must revoke that message, not the
@@ -135,14 +159,20 @@ async function decryptSecretEdit(message, customStore, sock) {
                 if (originalKey?.id && originalKey?.remoteJid) {
                     message.__deleteKey = { ...originalKey };
                 }
+                // Keep the receiving-side chat and author. The target key is
+                // the editor's view of the original message, which points at
+                // the bot's own JID in a private chat and marks fromMe=true.
                 message.key = {
                     ...sourceKey,
                     ...targetKey,
-                    remoteJid: targetKey?.remoteJid || originalKey.remoteJid || sourceKey.remoteJid,
+                    remoteJid: sourceKey.remoteJid || originalKey.remoteJid || targetKey?.remoteJid,
+                    remoteJidAlt: sourceKey.remoteJidAlt || originalKey.remoteJidAlt || targetKey?.remoteJidAlt,
                     id: targetKey?.id || originalKey.id || sourceKey.id,
-                    fromMe: Boolean(sourceKey.fromMe || targetKey?.fromMe || originalKey.fromMe),
-                    participant: targetKey?.participant || originalKey.participant || sourceKey.participant,
-                    participantAlt: targetKey?.participantAlt || originalKey.participantAlt || sourceKey.participantAlt
+                    fromMe: sourceKey.fromMe !== undefined
+                        ? Boolean(sourceKey.fromMe)
+                        : (originalKey.fromMe !== undefined ? Boolean(originalKey.fromMe) : Boolean(targetKey?.fromMe)),
+                    participant: originalKey.participant || sourceKey.participant || targetKey?.participant,
+                    participantAlt: originalKey.participantAlt || sourceKey.participantAlt || targetKey?.participantAlt
                 };
                 message.isEdit = true;
                 return true;
