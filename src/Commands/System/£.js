@@ -183,18 +183,44 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
         // ── track if a send happened ──
         let didSend = false;
         let lastSent = null;
-        const originals = {};
-        const methodsToTrack = ['sendMessage','sendGitplogResponse','sendRichAIResponse','sendNewRichMedia','sendAlbumMessage'];
-        for (const k of methodsToTrack) {
-            if (typeof sock[k] === 'function') {
-                originals[k] = sock[k].bind(sock);
-                sock[k] = async (...a) => {
-                    const r = await originals[k](...a);
-                    didSend = true;
-                    lastSent = r;
-                    return r;
-                };
+        const trackedSendMethods = ['sendMessage','sendGitplogResponse','sendRichAIResponse','sendNewRichMedia','sendAlbumMessage'];
+        // Never let eval leave these socket methods replaced after it ends.
+        const protectedSocketMethods = [...trackedSendMethods, 'sendNode', 'sendRawMessage'];
+        const originals = new Map();
+        for (const k of protectedSocketMethods) {
+            if (typeof sock[k] !== 'function') continue;
+            const own = Object.prototype.hasOwnProperty.call(sock, k);
+            originals.set(k, {
+                value: sock[k],
+                own,
+                descriptor: own ? Object.getOwnPropertyDescriptor(sock, k) : null
+            });
+        }
+        const restoreOriginals = () => {
+            for (const [k, record] of originals) {
+                try {
+                    if (record.own && record.descriptor) {
+                        Object.defineProperty(sock, k, record.descriptor);
+                    } else if (record.own) {
+                        sock[k] = record.value;
+                    } else {
+                        delete sock[k];
+                        if (sock[k] !== record.value) sock[k] = record.value;
+                    }
+                } catch {
+                    try { sock[k] = record.value; } catch {}
+                }
             }
+        };
+        for (const k of trackedSendMethods) {
+            const record = originals.get(k);
+            if (!record) continue;
+            sock[k] = async (...a) => {
+                const r = await record.value.apply(sock, a);
+                didSend = true;
+                lastSent = r;
+                return r;
+            };
         }
 
         try {
@@ -224,7 +250,7 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
             let result = await eval(wrappedCode);
 
             console.log = originalLog; console.error = originalError; console.warn = originalWarn;
-            for (const k in originals) sock[k] = originals[k];
+            restoreOriginals();
             const timeTaken = Date.now() - startTime;
 
             // ── FIXED LOGIC ──
@@ -260,7 +286,7 @@ exec(compile(_user_code, "<cody-python>", "exec"), globals(), globals())
 
         } catch (err) {
             console.log = originalLog; console.error = originalError; console.warn = originalWarn;
-            for (const k in originals) sock[k] = originals[k];
+            restoreOriginals();
             const timeTaken = Date.now() - startTime;
             let errMsg = err.message || String(err);
             if (consoleOutput) errMsg = consoleOutput.trimEnd() + '\n' + errMsg;

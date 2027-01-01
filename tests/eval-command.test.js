@@ -20,7 +20,9 @@ const createContext = (text, overrides = {}) => {
                 messageTimestamp: 1,
                 message: content
             };
-        }
+        },
+        sendNode: async node => ({ node }),
+        sendRawMessage: async node => ({ raw: node })
     };
 
     const message = {
@@ -236,6 +238,44 @@ test('python command lists bridge helpers and Plogme payload fields', async () =
     assert.match(replies[0], /richTable.*tables.*reminderMetadata/s);
     assert.match(replies[0], /verificationMetadata.*imageUrl.*videoUrl/s);
     assert.match(replies[0], /a2ui.*calendarWidget.*embeddedScreen/s);
+});
+
+test('eval restores sock.sendNode and sock.sendRawMessage after successful eval', async () => {
+    const context = createContext(
+        'sock.sendNode = () => { throw new Error("replaced") }; sock.sendRawMessage = () => {}; "ok"'
+    );
+    const originalSendNode = context.sock.sendNode;
+    const originalSendRawMessage = context.sock.sendRawMessage;
+
+    await evalCommand.execute(context.sock, context.message, context);
+
+    assert.equal(context.sock.sendNode, originalSendNode);
+    assert.equal(context.sock.sendRawMessage, originalSendRawMessage);
+});
+
+test('eval restores sock.sendNode after eval throws', async () => {
+    const context = createContext('sock.sendNode = () => {}; throw new Error("boom")');
+    const originalSendNode = context.sock.sendNode;
+
+    await evalCommand.execute(context.sock, context.message, context);
+
+    assert.equal(context.sock.sendNode, originalSendNode);
+    assert.match(context.replies[0], /boom/);
+});
+
+test('eval keeps didSend and lastSent tracking for sendMessage without stacking bound wrappers', async () => {
+    const context = createContext('await sock.sendMessage(m.chat, { text: "hi" }); undefined');
+    const originalSendMessage = context.sock.sendMessage;
+
+    await evalCommand.execute(context.sock, context.message, context);
+
+    assert.equal(context.sock.sendMessage, originalSendMessage);
+    assert.ok(context.sent.some(item => item.content.text === 'hi'));
+    assert.equal(context.reactions.length, 1);
+    assert.equal(context.replies.length, 0);
+
+    await evalCommand.execute(context.sock, context.message, context);
+    assert.equal(context.sock.sendMessage, originalSendMessage);
 });
 
 test('python command rejects arbitrary Python text', async () => {
