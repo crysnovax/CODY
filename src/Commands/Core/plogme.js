@@ -4477,7 +4477,7 @@ async function executeIntent(sock, m, opts, intent) {
                 const request = String(opts.userRequest || '').trim();
                 const senderId = String(m?.sender || opts.sender || '');
                 if (request) addToMemory(m?.chat || opts.chat, 'user', request, {
-                    messageId: m?.__codyEditRouteId || m?.key?.id || '', sender: senderId, quoted: opts.messageContext?.quoted
+                    messageId: m?.key?.id || '', sender: senderId, quoted: opts.messageContext?.quoted
                 });
                 const answer = await enforceReplyLanguage(intent.reply, request);
                 await opts.reply(answer);
@@ -4540,7 +4540,7 @@ async function execute(sock, m, opts) {
             messageContext.imageScan = result;
             return result;
         };
-        const messageId = String(m.__codyEditRouteId || m.key?.id || '').trim();
+        const messageId = String(m.key?.id || '').trim();
 
         // ── Spam control = the invisible-character (marker) logic ONLY ──
         // The owner and the bot are the SAME WhatsApp account, so every

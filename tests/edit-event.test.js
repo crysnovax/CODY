@@ -65,34 +65,6 @@ test('preserves the original participant when the edit transport key is bot-auth
     assert.deepEqual(mergeEditAuthorKey(transportKey, originalKey), originalKey);
 });
 
-test('raw protocol edit keeps the receiving chat key and only takes the target id', () => {
-    const edited = { conversation: '/menu' };
-    const result = normalizeEditUpdate({
-        key: {
-            remoteJid: 'user@s.whatsapp.net',
-            remoteJidAlt: 'user@lid',
-            fromMe: false,
-            id: 'edit-transport-id'
-        },
-        message: {
-            protocolMessage: {
-                key: {
-                    remoteJid: 'bot@s.whatsapp.net',
-                    fromMe: true,
-                    id: 'original-id'
-                },
-                type: 14,
-                editedMessage: edited
-            }
-        }
-    });
-    assert.equal(result.key.remoteJid, 'user@s.whatsapp.net');
-    assert.equal(result.key.remoteJidAlt, 'user@lid');
-    assert.equal(result.key.fromMe, false);
-    assert.equal(result.key.id, 'original-id');
-    assert.deepEqual(result.update.message, edited);
-});
-
 test('normalizes protocol edit batches without changing unrelated updates', () => {
     const unchanged = { key: { id: 'other' }, update: { status: 2 } };
     const edited = { conversation: 'edited' };

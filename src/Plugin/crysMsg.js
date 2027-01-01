@@ -498,9 +498,8 @@ const handleMessage = async (sock, m, store) => {
         if (cmd.adminOnly   && !isAdmin)                 return reply(cfg.message.admin   || 'Admin only!');
         if (cmd.botAdmin    && !isBotAdmin)              return reply('𓉤 Make me an admin first!');
 
-        // MODIFIED: Skip cooldown for public commands like appeal and for
-        // edited messages, which are new content from the same sender.
-        if (!isSudo && cooldown > 0 && !isPublicCommand && !m.__codyEditRouted) {
+        // MODIFIED: Skip cooldown for public commands like appeal
+        if (!isSudo && cooldown > 0 && !isPublicCommand) {
             const cdKey = `${m.sender}:${cmdName}`;
             const now   = Date.now();
             const exp   = cooldowns.get(cdKey);

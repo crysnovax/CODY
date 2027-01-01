@@ -54,30 +54,10 @@ function normalizeEditUpdate(entry) {
     const editedMessage = extractEditedMessage(update) || extractEditedMessage(entry?.message);
     if (!editedMessage) return entry;
 
-    // Keep the chat and author from the outer (receiving-side) message key.
-    // A human edit's protocol key is built on the editor's device, so its
-    // remoteJid/fromMe describe the sender's view of the chat. In a private
-    // chat that remoteJid is the bot's own JID, which would route the edited
-    // command into self-chat instead of the real conversation. Only the
-    // target message id is safe to take from the protocol/nested key.
+    // Keep the target message key from the event. In plogme 2.0.5 this is
+    // already entry.key; raw protocol events may carry it beside the edit.
     const protocol = update?.protocolMessage || update?.message?.protocolMessage || entry?.message?.protocolMessage;
-    const protocolKey = protocol?.key || {};
-    const outerKey = entry?.key;
-    const updateKey = update?.key;
-    let targetKey;
-    if (!outerKey && !protocolKey.id) {
-        targetKey = updateKey || {};
-    } else if (!updateKey && !protocolKey.id) {
-        targetKey = outerKey || {};
-    } else {
-        const targetId = protocolKey.id || updateKey?.id || outerKey?.id;
-        targetKey = {
-            ...(protocolKey.remoteJid ? { remoteJid: protocolKey.remoteJid } : {}),
-            ...(updateKey || {}),
-            ...(outerKey || {}),
-            ...(targetId ? { id: targetId } : {})
-        };
-    }
+    const targetKey = protocol?.key || update?.key || entry?.key || {};
     return {
         ...entry,
         key: targetKey,
