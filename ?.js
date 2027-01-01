@@ -18,6 +18,7 @@ const { getAll } = require('./src/Plugin/crysCmd');
 const { formatCommandPrefixes, formatCommandContent, hasRegisteredCommandPrefix } = require('./src/Plugin/commandPrefixFormatter');
 const { normalizePoolcardButtonMessage } = require('./src/Plugin/poolcardButtonRouter');
 const { extractEditedMessage, mergeEditAuthorKey, normalizeEditUpdate, normalizeEditUpdates: normalizePlogmeEditUpdates } = require('./src/Plugin/editEvent');
+const { createEditRouteId, shouldRouteEditedMessage, buildEditedRouteEnvelope, createEditSignature } = require('./src/Plugin/editRouting');
 const { decryptSecretEdit, findSecretEncrypted } = require('./src/Plugin/editDecrypt');
 const { bindMessageCache, storeBestMessage } = require('./src/Plugin/messageCache');
 const { prepareReplyPresence, clearReplyPresence } = require('./library/reply-presence');
@@ -91,6 +92,17 @@ setInterval(() => {
         if ((value?.timestamp || 0) < cutoff) editOriginalKeys.delete(key);
     }
 }, 60 * 60 * 1000).unref?.();
+
+// The same edit reaches messages.upsert (raw protocolMessage) and
+// messages.update (gitplog normalized edit). Claim it once so antiedit,
+// moderation, and the routed command all run exactly once.
+const editEventSeen = new Map();
+setInterval(() => {
+    const cutoff = Date.now() - 30_000;
+    for (const [signature, timestamp] of editEventSeen) {
+        if (timestamp < cutoff) editEventSeen.delete(signature);
+    }
+}, 30_000).unref?.();
 
 const translationCache = new Map();
 const CACHE_TTL = 3600000;
@@ -215,6 +227,25 @@ module.exports = function setupMessageHandler(sock, customStore, handleMessage, 
             }
         }
         return moderated;
+    };
+
+    const claimEditEvent = (key, edited) => {
+        const signature = createEditSignature(key, edited);
+        const now = Date.now();
+        const seenAt = editEventSeen.get(signature);
+        if (seenAt && now - seenAt < 30_000) return false;
+        editEventSeen.set(signature, now);
+        return true;
+    };
+
+    // One routed edit is one logical message. Keep a unique virtual id so
+    // downstream dedupe (for example _plogmeHandled) does not drop an edit of
+    // a message that was already processed before the edit arrived.
+    let editRouteSequence = 0;
+    const routeEditedMessage = async (key, edited) => {
+        if (!shouldRouteEditedMessage(key, edited, MARKER)) return;
+        const synthetic = buildEditedRouteEnvelope(key, edited, createEditRouteId(key, ++editRouteSequence));
+        await handleUpsert({ messages: [synthetic], type: 'notify' });
     };
 
     // carry uptime over from an update restart (@crysnovax—FIX06-08-26)
@@ -434,7 +465,7 @@ setupPromotionGuard(sock);
         }
     });
 
-    sock.ev.on('messages.upsert', async (chatUpdate) => {
+    const handleUpsert = async (chatUpdate) => {
         try {
             const upsertedMessages = Array.isArray(chatUpdate?.messages) ? chatUpdate.messages : [];
             const upsertType = chatUpdate?.type || 'unknown';
@@ -446,6 +477,7 @@ setupPromotionGuard(sock);
                     // message that is not the command selected below, and
                     // quoted recovery still needs that original WebMessageInfo.
                     if (incoming?.key?.remoteJid && incoming?.key?.id
+                        && !incoming.__codyEditRouted
                         && !extractEditedMessage(incoming?.message)
                         && !findSecretEncrypted(incoming?.message)) {
                         editOriginalKeys.set(
@@ -456,7 +488,7 @@ setupPromotionGuard(sock);
                     // Do not replace the original message in the cache with an
                     // edit transport envelope; moderation needs its author key
                     // to delete and mention the actual culprit.
-                    if (!extractEditedMessage(incoming?.message) && !findSecretEncrypted(incoming?.message)) {
+                    if (!incoming.__codyEditRouted && !extractEditedMessage(incoming?.message) && !findSecretEncrypted(incoming?.message)) {
                         require('./library/quoted.js').cacheMessage?.(incoming);
                     }
                     // A view-once stub carries no content at all: WhatsApp's
@@ -500,7 +532,7 @@ setupPromotionGuard(sock);
             // Authenticate/decrypt it before any command or anti-system sees
             // the envelope. Failed authentication is left untouched so it
             // cannot be treated as an ordinary user message.
-            if (findSecretEncrypted(mek.message)) {
+            if (!mek.__codyEditRouted && findSecretEncrypted(mek.message)) {
                 const decrypted = await decryptSecretEdit(mek, customStore, sock).catch(err => {
                     console.error('[SECRET EDIT DECRYPT ERROR]', err?.message || err);
                     return false;
@@ -520,27 +552,37 @@ setupPromotionGuard(sock);
             // Human edits arrive as a protocol message in messages.upsert,
             // while edits generated by our own send/edit helpers can arrive as
             // messages.update. Feed both forms to the same anti-edit module.
-            const editedMessage = extractEditedMessage(mek.message);
+            const editedMessage = mek.__codyEditRouted ? null : extractEditedMessage(mek.message);
             if (editedMessage) {
                 const normalizedEdit = normalizeEditUpdate({ key: mek.key, message: mek.message });
                 const editKey = normalizedEdit.key || mek.key;
                 const editedEnvelope = { key: editKey, message: editedMessage, __rawMessage: editedMessage };
-                try {
-                    const antiedit = require('./src/Commands/Tools/antiedit.js');
-                    if (antiedit?.onEdit) {
-                        await antiedit.onEdit(sock, [{
-                            key: editKey,
-                            message: { editedMessage },
-                            update: { ...editKey, message: editedMessage }
-                        }], customStore);
+                if (claimEditEvent(editKey, editedMessage)) {
+                    try {
+                        const antiedit = require('./src/Commands/Tools/antiedit.js');
+                        if (antiedit?.onEdit) {
+                            await antiedit.onEdit(sock, [{
+                                key: editKey,
+                                message: { editedMessage },
+                                update: { ...editKey, message: editedMessage }
+                            }], customStore);
+                        }
+                    } catch (err) {
+                        console.error('[ANTIEDIT ROUTE ERROR]', err?.message || err);
                     }
-                } catch (err) {
-                    console.error('[ANTIEDIT ROUTE ERROR]', err?.message || err);
-                }
-                try {
-                    await moderateEditedEnvelope(editedEnvelope);
-                } catch (err) {
-                    console.error('[EDIT MODERATION ERROR]', err?.stack || err?.message || err);
+                    let moderatedEdit = null;
+                    try {
+                        moderatedEdit = await moderateEditedEnvelope(editedEnvelope);
+                    } catch (err) {
+                        console.error('[EDIT MODERATION ERROR]', err?.stack || err?.message || err);
+                    }
+                    if (moderatedEdit) {
+                        try {
+                            await routeEditedMessage(editedEnvelope.key || editKey, editedMessage);
+                        } catch (err) {
+                            console.error('[EDIT ROUTE ERROR]', err?.stack || err?.message || err);
+                        }
+                    }
                 }
                 return;
             }
@@ -550,20 +592,33 @@ setupPromotionGuard(sock);
             // the authenticated/decrypted edit to antiedit using the same
             // normalized shape as plaintext update events.
             if (decryptedSecretEdit) {
-                try {
-                    const antiedit = require('./src/Commands/Tools/antiedit.js');
-                    const normalized = normalizeEditUpdate({
-                        key: mek.key,
-                        update: { message: { editedMessage: { message: mek.message } } }
-                    });
-                    await antiedit?.onEdit?.(sock, [normalized], customStore);
-                } catch (err) {
-                    console.error('[SECRET ANTIEDIT ROUTE ERROR]', err?.message || err);
-                }
-                try {
-                    await moderateEditedEnvelope(mek);
-                } catch (err) {
-                    console.error('[SECRET EDIT MODERATION ERROR]', err?.stack || err?.message || err);
+                const decryptedMessage = mek.message;
+                const normalized = normalizeEditUpdate({
+                    key: mek.key,
+                    update: { message: { editedMessage: { message: decryptedMessage } } }
+                });
+                const secretKey = normalized?.key || mek.key;
+                const secretEnvelope = { key: secretKey, message: decryptedMessage, __rawMessage: decryptedMessage };
+                if (claimEditEvent(secretKey, decryptedMessage)) {
+                    try {
+                        const antiedit = require('./src/Commands/Tools/antiedit.js');
+                        await antiedit?.onEdit?.(sock, [normalized], customStore);
+                    } catch (err) {
+                        console.error('[SECRET ANTIEDIT ROUTE ERROR]', err?.message || err);
+                    }
+                    let moderatedSecret = null;
+                    try {
+                        moderatedSecret = await moderateEditedEnvelope(secretEnvelope);
+                    } catch (err) {
+                        console.error('[SECRET EDIT MODERATION ERROR]', err?.stack || err?.message || err);
+                    }
+                    if (moderatedSecret) {
+                        try {
+                            await routeEditedMessage(secretEnvelope.key || secretKey, decryptedMessage);
+                        } catch (err) {
+                            console.error('[SECRET EDIT ROUTE ERROR]', err?.stack || err?.message || err);
+                        }
+                    }
                 }
                 return;
             }
@@ -819,7 +874,7 @@ try {
             // /antis controls message moderation only. Participant-management
             // protections such as AntiRaid and AntiPromote remain independent.
             const moderationAntisEnabled = !m.isGroup || require('./src/Plugin/moderationControl').isModerationEnabled(m.chat);
-            if (moderationAntisEnabled) {
+            if (!mek.__codyEditRouted && moderationAntisEnabled) {
             // Runs exactly ONCE per message, and early enough that no
             // reply-driven consumer (greet button, shazam, tic-tac-toe,
             // plogme toggle) or the command router can short-circuit the
@@ -906,10 +961,12 @@ try {
                 }
             } catch {}
 
-            try {
-                const antispam = require('./src/Commands/Admin/antispam.js');
-                if (antispam?.handleAntiSpam) await antispam.handleAntiSpam(sock, m);
-            } catch (err) { console.error('[ANTISPAM ERROR]', err.message); }
+            if (!mek.__codyEditRouted) {
+                try {
+                    const antispam = require('./src/Commands/Admin/antispam.js');
+                    if (antispam?.handleAntiSpam) await antispam.handleAntiSpam(sock, m);
+                } catch (err) { console.error('[ANTISPAM ERROR]', err.message); }
+            }
 
             try {
                 const mention = require('./src/Commands/Owner/mention.js');
@@ -968,10 +1025,12 @@ try {
                 }
             } catch (err) { console.error('[AUTOREACT ERROR]', err.message); }
 
-            try {
-                const antiword = require('./src/Commands/Admin/antiword.js');
-                if (antiword?.handleAntiWord) await antiword.handleAntiWord(sock, m, mek);
-            } catch (err) { console.error('[ANTIWORD ERROR]', err.message); }
+            if (!mek.__codyEditRouted) {
+                try {
+                    const antiword = require('./src/Commands/Admin/antiword.js');
+                    if (antiword?.handleAntiWord) await antiword.handleAntiWord(sock, m, mek);
+                } catch (err) { console.error('[ANTIWORD ERROR]', err.message); }
+            }
 
             try {
                 const sscmd = require('./src/Commands/Owner/⎔.js');
@@ -998,7 +1057,7 @@ try {
             // --- plogme hook (dedupe + short-circuit) — runs BEFORE the old
             //     chatbot brain so plogme takes priority when it handles ---
             try {
-                const messageId = mek?.key?.id || (mek?.key?.remoteJid + ':' + (Date.now()));
+                const messageId = mek?.__codyEditRouteId || mek?.key?.id || (mek?.key?.remoteJid + ':' + (Date.now()));
                 if (!_plogmeHandled.has(messageId)) {
                     const sendGitplogResponse = sock.sendMessage.bind(sock);
                     const plogmeHandled = await plogmeCmd.execute(sock, m, {
@@ -1052,7 +1111,8 @@ try {
             const suppressedTransportError = ignoredErrors.some(text => message.includes(text));
             console.error(`[MSG PIPE] upsert handler ${suppressedTransportError ? 'transport error' : 'failed'}:`, err?.stack || message);
         }
-    });
+    };
+    sock.ev.on('messages.upsert', handleUpsert);
 
     const handleDeleteUpdates = async updates => {
         try {
@@ -1077,29 +1137,48 @@ try {
 
   sock.ev.on('messages.update', async (updates) => {
   // Human edits are update events in current plogme. Rebuild the edited
-  // message and send it through passive moderation so an innocent original
-  // cannot be edited into a link, tag, forward, or other violation.
+  // message, send it through passive moderation once, keep antiedit working,
+  // and then route the edited content through the full message pipeline.
+  const routedEdits = [];
+  const antieditEntries = [];
   try {
   const normalizedEdits = normalizePlogmeEditUpdates(updates);
   for (const entry of normalizedEdits) {
   const edited = extractEditedMessage(entry?.message || entry?.update);
   if (!edited || !entry?.key?.remoteJid || entry.key.remoteJid === 'status@broadcast') continue;
+  if (!claimEditEvent(entry.key, edited)) continue;
+  antieditEntries.push(entry);
   const editedEnvelope = { key: entry.key, message: edited, __rawMessage: edited };
-  await moderateEditedEnvelope(editedEnvelope);
+  let moderatedEdit = null;
+  try {
+  moderatedEdit = await moderateEditedEnvelope(editedEnvelope);
+  } catch (err) { console.error('[EDIT MODERATION ERROR]', err?.message || err); }
+  if (moderatedEdit) {
+  routedEdits.push({ key: editedEnvelope.key || entry.key, edited });
+  }
   }
   } catch (err) { console.error('[EDIT MODERATION ERROR]', err?.message || err); }
   try {
   const antidelete = require('./src/Commands/Tools/antidelete.js');
             if (antidelete?.onDelete) await antidelete.onDelete(sock, updates, customStore);
         } catch {}
-        try {
-            const antiedit = require('./src/Commands/Tools/antiedit.js');
-            if (antiedit?.onEdit) await antiedit.onEdit(sock, normalizePlogmeEditUpdates(updates), customStore);
-        } catch {}
+        if (antieditEntries.length) {
+            try {
+                const antiedit = require('./src/Commands/Tools/antiedit.js');
+                if (antiedit?.onEdit) await antiedit.onEdit(sock, antieditEntries, customStore);
+            } catch (err) { console.error('[ANTIEDIT ROUTE ERROR]', err?.message || err); }
+        }
         try {
             const quoted = require('./library/quoted.js');
             if (quoted?.onDelete) await quoted.onDelete(sock, updates, customStore);
         } catch {}
+        for (const route of routedEdits) {
+            try {
+                await routeEditedMessage(route.key, route.edited);
+            } catch (err) {
+                console.error('[EDIT ROUTE ERROR]', err?.stack || err?.message || err);
+            }
+        }
     });
 
     // ========== AUTO-CLEANUP EXPIRED MESSAGES (48 HOUR TTL) ==========
