@@ -58,10 +58,29 @@ async function handleSSReply(sock, m) {
         ];
         if (!validTypes.includes(mtype)) return;
 
-        // Prefer Baileys' status-aware media path; preserve old deployments as a fallback.
-        const buffer = typeof sock.downloadStatus === 'function'
-            ? await sock.downloadStatus(quoted, 'buffer')
-            : await quoted.download();
+        // Prefer Baileys' status-aware media path; recover stored/forwarded
+        // status payloads when that path cannot find a URL.
+        let buffer;
+        let downloadError;
+        if (typeof sock.downloadStatus === 'function') {
+            try {
+                buffer = await sock.downloadStatus(quoted, 'buffer');
+            } catch (error) {
+                downloadError = error;
+            }
+        }
+        if (!buffer || !buffer.length) {
+            try {
+                const { downloadQuotedMedia } = require('../../Utils/media-message');
+                buffer = await downloadQuotedMedia(sock, quoted, {
+                    store: sock.store || global.__codyMessageStore,
+                    requestEnvelope: m,
+                });
+            } catch (error) {
+                if (typeof quoted.download !== 'function') throw downloadError || error;
+                buffer = await quoted.download();
+            }
+        }
         if (!buffer || !buffer.length) return;
 
         const caption = quoted.text || quoted.caption || '';

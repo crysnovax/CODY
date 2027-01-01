@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('gitplog')
+const { downloadQuotedMedia } = require('../../Utils/media-message')
 
 module.exports = {
     name: "setpp",
@@ -33,14 +33,10 @@ module.exports = {
             })
 
             // ── Download Image ───────────────────────
-            const stream = await downloadContentFromMessage(
-                quoted.msg || quoted,
-                "image"
-            )
-
-            const chunks = []
-            for await (const chunk of stream) chunks.push(chunk)
-            const buffer = Buffer.concat(chunks)
+            const buffer = await downloadQuotedMedia(sock, quoted, {
+                requestEnvelope: m,
+                store: m?.store || sock?.store || global.__codyMessageStore,
+            })
 
             // ── Determine Mode ───────────────────────
             // hd = full-size no crop | standard = 720×720 crop

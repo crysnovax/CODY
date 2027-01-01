@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
-const { downloadContentFromMessage } = require('gitplog');
+const { downloadQuotedMedia } = require('../../Utils/media-message');
 
 module.exports = {
     name: 'rtoimg',
@@ -21,11 +21,7 @@ module.exports = {
         try {
             await sock.sendMessage(m.chat, { react: { text: '🔄', key: m.key } });
 
-            const stream = await downloadContentFromMessage(quoted.msg || quoted, 'sticker');
-            let buffer = Buffer.from([]);
-            for await (const chunk of stream) {
-                buffer = Buffer.concat([buffer, chunk]);
-            }
+            const buffer = await downloadQuotedMedia(sock, quoted, { requestEnvelope: m });
 
             const isAnimated = buffer.toString('hex', 0, 16).includes('414e494d');
 

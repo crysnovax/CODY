@@ -413,11 +413,10 @@ module.exports = {
                 mentionConfig.stickerKind = 'protocol';
                 mentionConfig.stickerIsAnimated = Boolean(quotedSticker.isAnimated);
             } else if (quotedSticker) {
-                const stream = await downloadContentFromMessage(quotedSticker, 'sticker');
-                const chunks = [];
-                for await (const chunk of stream) chunks.push(chunk);
+                const { downloadQuotedMedia } = require('../../Utils/media-message');
+                const stickerBuffer = await downloadQuotedMedia(sock, m.quoted, { requestEnvelope: m });
                 fs.mkdirSync(path.dirname(MENTION_STICKER_FILE), { recursive: true });
-                fs.writeFileSync(MENTION_STICKER_FILE, Buffer.concat(chunks));
+                fs.writeFileSync(MENTION_STICKER_FILE, stickerBuffer);
                 mentionConfig.sticker = MENTION_STICKER_FILE;
                 mentionConfig.stickerKind = 'sticker';
                 mentionConfig.stickerIsAnimated = Boolean(quotedSticker?.isAnimated);
@@ -476,10 +475,8 @@ module.exports = {
             if (!quotedAudio) {
                 return reply(`╭─❍ *MENTION*\n│ ✘ Reply to a voice note/audio message first\n│ ⚉ Example: ${prefix}mention -voice\n╰──────────────────`);
             }
-            const stream = await downloadContentFromMessage(quotedAudio, 'audio');
-            const chunks = [];
-            for await (const chunk of stream) chunks.push(chunk);
-            const sourceAudio = Buffer.concat(chunks);
+            const { downloadQuotedMedia } = require('../../Utils/media-message');
+            const sourceAudio = await downloadQuotedMedia(sock, m.quoted, { requestEnvelope: m });
             if (!sourceAudio.length) return reply('Could not read that audio. Please try another voice note.');
             let audio;
             try {

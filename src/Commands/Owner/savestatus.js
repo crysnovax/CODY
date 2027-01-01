@@ -1,1 +1,89 @@
-const a0_0x706f75=a0_0x283b;(function(_0x5b557f,_0x417ff5){const _0x59666a=a0_0x283b,_0x5de168=_0x5b557f();while(!![]){try{const _0x4622db=-parseInt(_0x59666a(0x122))/0x1*(-parseInt(_0x59666a(0x119))/0x2)+parseInt(_0x59666a(0x111))/0x3*(-parseInt(_0x59666a(0x108))/0x4)+-parseInt(_0x59666a(0x11a))/0x5+-parseInt(_0x59666a(0x118))/0x6+parseInt(_0x59666a(0x126))/0x7+parseInt(_0x59666a(0x106))/0x8*(parseInt(_0x59666a(0x128))/0x9)+parseInt(_0x59666a(0x121))/0xa*(parseInt(_0x59666a(0x12d))/0xb);if(_0x4622db===_0x417ff5)break;else _0x5de168['push'](_0x5de168['shift']());}catch(_0x144d33){_0x5de168['push'](_0x5de168['shift']());}}}(a0_0x559b,0xdc8e0),module['exports']={'name':'savestatus','alias':['savestatus','ss',a0_0x706f75(0x130)],'desc':'Download\x20and\x20save\x20a\x20WhatsApp\x20status','category':a0_0x706f75(0x110),'reactions':{'start':'📥','success':'👀'},'execute':async(_0x4caba9,_0x57c1e8,{reply:_0x4c8aeb})=>{const _0x2a50ed=a0_0x706f75;if(!_0x57c1e8[_0x2a50ed(0x124)])return _0x4c8aeb(_0x2a50ed(0x120)+_0x2a50ed(0x11b)+_0x2a50ed(0x10f)+_0x2a50ed(0x12b));const _0x3117bd=_0x57c1e8['quoted'],_0x5d47a0=_0x3117bd[_0x2a50ed(0x12c)],_0x58c8b8=[_0x2a50ed(0x10d),_0x2a50ed(0x116),_0x2a50ed(0x11d),_0x2a50ed(0x12a),_0x2a50ed(0x125)];if(!_0x58c8b8['includes'](_0x5d47a0))return _0x4c8aeb(_0x2a50ed(0x129));try{await _0x4caba9[_0x2a50ed(0x11f)](_0x57c1e8[_0x2a50ed(0x12e)],{'react':{'text':'⏳','key':_0x57c1e8[_0x2a50ed(0x10a)]}})[_0x2a50ed(0x12f)](()=>{});const _0x493f01=await _0x3117bd[_0x2a50ed(0x10e)]();if(!_0x493f01||!_0x493f01['length'])return _0x4c8aeb(_0x2a50ed(0x117));const _0x413f55=_0x3117bd[_0x2a50ed(0x11c)]||_0x3117bd[_0x2a50ed(0x109)]||'';if(_0x5d47a0===_0x2a50ed(0x10d))await _0x4caba9['sendMessage'](_0x57c1e8[_0x2a50ed(0x12e)],{'image':_0x493f01,'caption':_0x413f55||_0x2a50ed(0x112)},{'quoted':_0x57c1e8});else{if(_0x5d47a0===_0x2a50ed(0x116))await _0x4caba9['sendMessage'](_0x57c1e8[_0x2a50ed(0x12e)],{'video':_0x493f01,'caption':_0x413f55||'☞⁠\u00a0͡⁠°⁠\u00a0͜⁠ʖ⁠\u00a0͡⁠°⁠)⁠☞\x20_Saved\x20status_','mimetype':_0x2a50ed(0x107)},{'quoted':_0x57c1e8});else{if(_0x5d47a0==='audioMessage')await _0x4caba9[_0x2a50ed(0x11f)](_0x57c1e8[_0x2a50ed(0x12e)],{'audio':_0x493f01,'mimetype':'audio/mpeg','ptt':_0x3117bd[_0x2a50ed(0x10c)]||![]},{'quoted':_0x57c1e8});else{if(_0x5d47a0===_0x2a50ed(0x12a))await _0x4caba9['sendMessage'](_0x57c1e8[_0x2a50ed(0x12e)],{'sticker':_0x493f01},{'quoted':_0x57c1e8});else _0x5d47a0===_0x2a50ed(0x125)&&await _0x4caba9[_0x2a50ed(0x11f)](_0x57c1e8['chat'],{'document':_0x493f01,'mimetype':_0x3117bd[_0x2a50ed(0x10b)]||_0x2a50ed(0x127),'fileName':_0x3117bd[_0x2a50ed(0x11e)]||_0x2a50ed(0x123)},{'quoted':_0x57c1e8});}}}await _0x4caba9[_0x2a50ed(0x11f)](_0x57c1e8[_0x2a50ed(0x12e)],{'react':{'text':'🐾','key':_0x57c1e8[_0x2a50ed(0x10a)]}})[_0x2a50ed(0x12f)](()=>{});}catch(_0x5cbb70){console['error'](_0x2a50ed(0x113),_0x5cbb70[_0x2a50ed(0x114)]),_0x4c8aeb(_0x2a50ed(0x115)+_0x5cbb70[_0x2a50ed(0x114)]+'_');}}});function a0_0x283b(_0x378d33,_0x3d4a4e){_0x378d33=_0x378d33-0x106;const _0x559b94=a0_0x559b();let _0x283bab=_0x559b94[_0x378d33];return _0x283bab;}function a0_0x559b(){const _0x20097d=['application/octet-stream','4275HIDdkQ','_✘\x20That\x20message\x20has\x20no\x20downloadable\x20media._','stickerMessage','2.\x20Reply\x20to\x20it\x20with\x20*.savestatus*','mtype','121hhXbzf','chat','catch','getstatus','13152kAaSsX','video/mp4','608956zAnjGC','caption','key','mimetype','ptt','imageMessage','download','1.\x20Forward\x20the\x20status\x20to\x20your\x20chat\x20with\x20the\x20bot\x0a','Tools','21UlBMLO','ಥ⁠‿⁠ಥ\x20_Saved\x20status_','[SAVESTATUS\x20ERROR]','message','_✘\x20Failed\x20to\x20save:\x20','videoMessage','_✘\x20Could\x20not\x20download\x20media.\x20Try\x20again._','959502wWcakS','5726joNbrN','7109130sOXghm','*How\x20to\x20use:*\x0a','text','audioMessage','fileName','sendMessage','_Reply\x20to\x20a\x20forwarded\x20status\x20message_\x0a\x0a','415760nlWDSN','573eToUyY','status_file','quoted','documentMessage','4704511ETyMBd'];a0_0x559b=function(){return _0x20097d;};return a0_0x559b();}
+'use strict';
+
+const { downloadQuotedMedia, getAnyMessageMedia } = require('../../Utils/media-message');
+
+const VALID_TYPES = ['imageMessage', 'videoMessage', 'audioMessage', 'stickerMessage', 'documentMessage'];
+
+module.exports = {
+    name: 'savestatus',
+    alias: ['savestatus', 'ss', 'getstatus'],
+    desc: 'Download and save a WhatsApp status',
+    category: 'Tools',
+    reactions: { start: '📥', success: '👀' },
+
+    execute: async (sock, m, { reply, store } = {}) => {
+        if (!m?.quoted) {
+            return reply(
+                '_Reply to a forwarded status message_\n\n' +
+                '*How to use:*\n' +
+                '1. Forward the status to your chat with the bot\n' +
+                '2. Reply to it with *.savestatus*'
+            );
+        }
+
+        const quoted = m.quoted;
+        const descriptor = getAnyMessageMedia(quoted);
+        const mtype = VALID_TYPES.includes(quoted.mtype) ? quoted.mtype : descriptor?.messageType;
+        if (!VALID_TYPES.includes(mtype)) {
+            return reply('_✘ That message has no downloadable media._');
+        }
+
+        try {
+            await sock.sendMessage(m.chat, {
+                react: { text: '⏳', key: m.key }
+            }).catch(() => {});
+
+            let buffer;
+            try {
+                buffer = await downloadQuotedMedia(sock, quoted, {
+                    store: store || sock?.store || global.__codyMessageStore,
+                    requestEnvelope: m,
+                });
+            } catch (error) {
+                if (typeof quoted.download === 'function') {
+                    buffer = await quoted.download();
+                } else {
+                    throw error;
+                }
+            }
+            if (!buffer || !buffer.length) {
+                return reply('_✘ Could not download media. Try again._');
+            }
+
+            const caption = quoted.text || quoted.caption || '';
+            if (mtype === 'imageMessage') {
+                await sock.sendMessage(m.chat, {
+                    image: buffer,
+                    caption: caption || 'ಥ⁠‿⁠ಥ _Saved status_'
+                }, { quoted: m });
+            } else if (mtype === 'videoMessage') {
+                await sock.sendMessage(m.chat, {
+                    video: buffer,
+                    caption: caption || '☞⁠ ͡⁠°⁠ ͜⁠ʖ⁠ ͡⁠°⁠)☞ _Saved status_',
+                    mimetype: 'video/mp4'
+                }, { quoted: m });
+            } else if (mtype === 'audioMessage') {
+                await sock.sendMessage(m.chat, {
+                    audio: buffer,
+                    mimetype: quoted.mimetype || 'audio/mpeg',
+                    ptt: quoted.ptt || false
+                }, { quoted: m });
+            } else if (mtype === 'stickerMessage') {
+                await sock.sendMessage(m.chat, { sticker: buffer }, { quoted: m });
+            } else if (mtype === 'documentMessage') {
+                await sock.sendMessage(m.chat, {
+                    document: buffer,
+                    mimetype: quoted.mimetype || 'application/octet-stream',
+                    fileName: quoted.fileName || 'status_file'
+                }, { quoted: m });
+            }
+
+            await sock.sendMessage(m.chat, {
+                react: { text: '🐾', key: m.key }
+            }).catch(() => {});
+        } catch (error) {
+            console.error('[SAVESTATUS ERROR]', error?.message || error);
+            reply(`_✘ Failed to save: ${error?.message || 'unknown error'}_`);
+        }
+    }
+};

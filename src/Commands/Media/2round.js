@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
-const { downloadContentFromMessage } = require('gitplog');
+const { downloadQuotedMedia } = require('../../Utils/media-message');
 // Pure-JS exif writer (node-webpmux) instead of wa-sticker-formatter -> sharp.
 const { addExif } = require('../../../library/exif');
 const { getStickerBranding } = require('../../Plugin/packname');
@@ -26,17 +26,8 @@ module.exports = {
 
             let buffer;
             
-            if (/webp/.test(mime)) {
-                // Download sticker
-                const stream = await downloadContentFromMessage(quoted.msg || quoted, 'sticker');
-                buffer = Buffer.from([]);
-                for await (const chunk of stream) {
-                    buffer = Buffer.concat([buffer, chunk]);
-                }
-            } else {
-                // Download video
-                buffer = await quoted.download();
-            }
+            // Download sticker or video with shared store/reupload recovery.
+            buffer = await downloadQuotedMedia(sock, quoted, { requestEnvelope: m });
 
             const tempDir = path.join(__dirname, '../../temp');
             if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });

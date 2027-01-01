@@ -223,20 +223,54 @@ function mediaDownloadEnvelope(target, descriptor) {
         envelope = { key: target.key, message: { [descriptor.messageType]: descriptor.media } };
     }
     if (!envelope || !descriptor?.media) return envelope;
+    return canonicalMediaEnvelope(envelope, descriptor);
+}
 
+function canonicalMediaEnvelope(envelope, descriptor) {
+    if (!envelope || !descriptor?.media || !descriptor?.messageType) return envelope;
     const message = envelope.message || {};
-    if (message.interactiveMessage) {
-        return {
-            ...envelope,
-            message: { [descriptor.messageType]: descriptor.media },
-        };
-    }
-    return envelope;
+    // Wrappers such as viewOnceMessageV2, groupStatusMessageV2 and
+    // documentWithCaptionMessage must be flattened for Baileys download and
+    // media-retry helpers, which inspect the top-level message content type.
+    if (message[descriptor.messageType] === descriptor.media) return envelope;
+    return {
+        ...envelope,
+        message: { [descriptor.messageType]: descriptor.media },
+    };
 }
 
 function hasDownloadablePath(descriptor) {
     const media = descriptor?.media;
     return Boolean(media && media.mediaKey && (media.url || media.directPath));
+}
+
+function isStatusEnvelope(envelope) {
+    const key = envelope?.key || {};
+    if (key.remoteJid === 'status@broadcast' || key.remoteJidAlt === 'status@broadcast') return true;
+    const message = envelope?.message || {};
+    return Boolean(message.groupStatusMessage || message.groupStatusMessageV2);
+}
+
+async function refreshMediaWithReupload(sock, envelope, descriptor) {
+    if (typeof sock?.updateMediaMessage !== 'function') return null;
+    const media = descriptor?.media;
+    if (!media?.mediaKey || !envelope?.key) return null;
+    try {
+        const target = canonicalMediaEnvelope(envelope, descriptor);
+        const updated = await sock.updateMediaMessage(target);
+        const next = updated?.key && updated?.message ? updated : target;
+        const nextDescriptor = envelopeDescriptor(next);
+        if (nextDescriptor && hasDownloadablePath(nextDescriptor)) {
+            if (nextDescriptor.media !== media) {
+                if (nextDescriptor.media.url) media.url = nextDescriptor.media.url;
+                if (nextDescriptor.media.directPath) media.directPath = nextDescriptor.media.directPath;
+                if (nextDescriptor.media.mediaKey) media.mediaKey = nextDescriptor.media.mediaKey;
+            }
+            descriptor.media = media;
+            return next;
+        }
+    } catch {}
+    return null;
 }
 
 function envelopeDescriptor(envelope) {
@@ -277,11 +311,22 @@ async function recoverOriginalEnvelope(sock, target, descriptor, requestEnvelope
     const key = mediaKeyOf(target, requestEnvelope);
     const remoteJids = [...new Set([
         key?.remoteJid,
+        key?.remoteJidAlt,
+        key?.participant,
+        key?.participantAlt,
         target?.chat,
+        target?.from,
+        target?.sender,
         target?.key?.remoteJid,
+        target?.key?.remoteJidAlt,
         target?.fakeObj?.key?.remoteJid,
+        target?.fakeObj?.key?.remoteJidAlt,
         requestEnvelope?.key?.remoteJid,
+        requestEnvelope?.key?.remoteJidAlt,
         requestEnvelope?.chat,
+        requestEnvelope?.from,
+        requestEnvelope?.sender,
+        'status@broadcast',
     ].filter(Boolean))];
 
     const candidates = [];
@@ -355,6 +400,8 @@ async function recoverOriginalEnvelope(sock, target, descriptor, requestEnvelope
             id: key.id,
             fromMe: Boolean(key.fromMe),
             ...(key.participant ? { participant: key.participant } : {}),
+            ...(key.remoteJidAlt ? { remoteJidAlt: key.remoteJidAlt } : {}),
+            ...(key.participantAlt ? { participantAlt: key.participantAlt } : {}),
         };
         await sock.requestPlaceholderResend(resendKey, {
             key: resendKey,
@@ -380,17 +427,21 @@ async function recoverOriginalEnvelope(sock, target, descriptor, requestEnvelope
 }
 
 async function downloadEnvelope(sock, envelope, fallbackDescriptor) {
-    const descriptor = envelopeDescriptor(envelope) || getAnyMessageMedia(envelope) || fallbackDescriptor;
+    let descriptor = envelopeDescriptor(envelope) || getAnyMessageMedia(envelope) || fallbackDescriptor;
     if (!descriptor) return null;
-    let downloadTarget = envelope;
-    if (envelope?.message?.interactiveMessage && descriptor.media && descriptor.messageType) {
-        downloadTarget = {
-            ...envelope,
-            message: { [descriptor.messageType]: descriptor.media },
-        };
-    }
+    let downloadTarget = canonicalMediaEnvelope(envelope, descriptor);
     const errors = [];
     let attempted = false;
+
+    // A stripped quote/forward can keep mediaKey while dropping url and
+    // directPath. ask the phone to re-upload the media before giving up.
+    if (!hasDownloadablePath(descriptor)) {
+        const refreshed = await refreshMediaWithReupload(sock, downloadTarget, descriptor);
+        if (refreshed) {
+            downloadTarget = refreshed;
+            descriptor = envelopeDescriptor(refreshed) || descriptor;
+        }
+    }
 
     if (typeof sock?.downloadMediaMessage === 'function' && downloadTarget) {
         attempted = true;
@@ -422,7 +473,7 @@ async function downloadEnvelope(sock, envelope, fallbackDescriptor) {
         }
     }
 
-    if (typeof plogme?.downloadContentFromMessage === 'function') {
+    if (typeof plogme?.downloadContentFromMessage === 'function' && hasDownloadablePath(descriptor)) {
         attempted = true;
         try {
             const protocolType = descriptor.kind === 'document' ? 'document' : descriptor.kind;
@@ -430,6 +481,16 @@ async function downloadEnvelope(sock, envelope, fallbackDescriptor) {
                 await plogme.downloadContentFromMessage(descriptor.media, protocolType)
             );
             if (buffer?.length) return buffer;
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+
+    if (isStatusEnvelope(downloadTarget) && typeof sock?.downloadStatus === 'function') {
+        attempted = true;
+        try {
+            const buffer = await sock.downloadStatus(downloadTarget, 'buffer');
+            if (buffer?.length) return Buffer.from(buffer);
         } catch (error) {
             errors.push(error);
         }

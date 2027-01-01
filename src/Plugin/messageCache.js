@@ -200,6 +200,25 @@ function getBestMessage(store, remoteJid, id) {
     return getNativeMessage(store, remoteJid, id);
 }
 
+function findBestMessagesById(store, id) {
+    if (!id) return [];
+    const cache = getSidecar(store);
+    if (!cache) return [];
+    const cutoff = Date.now() - CACHE_TTL_MS;
+    const results = [];
+    for (const [key, entry] of cache) {
+        if (entry.cachedAt < cutoff) {
+            cache.delete(key);
+            continue;
+        }
+        if (String(key).endsWith(`:${id}`)) {
+            const message = unwrapStoredMessage(entry.message);
+            if (message) results.push(message);
+        }
+    }
+    return results;
+}
+
 function clearBestMessage(store, remoteJid, id) {
     const cache = getSidecar(store);
     if (!cache) return;
@@ -295,6 +314,7 @@ function bindMessageCache(store, ev) {
 module.exports = {
     bindMessageCache,
     clearBestMessage,
+    findBestMessagesById,
     getBestMessage,
     getRecentlyDeletedViewOnceMessages,
     mediaPayloadScore,

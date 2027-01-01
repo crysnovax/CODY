@@ -1,4 +1,5 @@
-const { downloadContentFromMessage, makeWASocket, generateWAMessageFromContent } = require('gitplog');
+const { makeWASocket, generateWAMessageFromContent } = require('gitplog');
+const { downloadQuotedMedia } = require('../../Utils/media-message');
 const { spawn } = require('child_process');
 
 module.exports = {
@@ -24,9 +25,7 @@ module.exports = {
             await sock.sendMessage(m.chat, { react: { text: "⏰", key: m.key } });
 
             // 2. Download media
-            const stream = await downloadContentFromMessage(quoted.msg || quoted, mime.startsWith('video') ? 'video' : 'audio');
-            let buffer = Buffer.from([]);
-            for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+            const buffer = await downloadQuotedMedia(sock, quoted, { requestEnvelope: m });
 
             // 3. Convert media to voice note (ogg/opus) using ffmpeg
             const ffmpeg = spawn('ffmpeg', [

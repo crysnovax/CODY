@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('gitplog');
+const { downloadQuotedMedia } = require('../../Utils/media-message');
 // Pure-JS exif writer (node-webpmux). Avoids wa-sticker-formatter -> sharp,
 // which crashes on hosts without a prebuilt sharp binary.
 const { addExif } = require('../../../library/exif');
@@ -36,12 +36,8 @@ module.exports = {
 
             await sock.sendMessage(m.chat, { react: { text: '🥏', key: m.key } });
 
-            // Download the replied sticker
-            const stream = await downloadContentFromMessage(quoted.msg || quoted, 'sticker');
-            let buffer = Buffer.alloc(0);
-            for await (const chunk of stream) {
-                buffer = Buffer.concat([buffer, chunk]);
-            }
+            // Download the replied sticker with shared store/reupload recovery.
+            let buffer = await downloadQuotedMedia(sock, quoted, { requestEnvelope: m });
 
             // Preserve sticker audio when the source is an audio sticker.
             let audioBuffer = null;

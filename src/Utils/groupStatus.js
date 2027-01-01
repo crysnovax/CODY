@@ -1,6 +1,6 @@
 'use strict';
 
-const { downloadContentFromMessage } = require('gitplog');
+const { downloadMessageMedia, getAnyMessageMedia, mediaKindFromMime } = require('./media-message');
 
 const PRIVATE_AUDIENCE = Object.freeze({ name: 'Cody AI', emoji: '🔥' });
 const MEDIA_TYPES = {
@@ -41,18 +41,32 @@ function payloadFromText(value) {
     return { text: input };
 }
 
-async function readMedia(source, mediaMessage, type) {
+async function readMedia(source, mediaMessage, type, sock) {
+    if (sock) {
+        const descriptor = getAnyMessageMedia(source) || {
+            kind: mediaKindFromMime(mediaMessage?.mimetype) || type,
+            messageType: `${type}Message`,
+            media: mediaMessage,
+            container: mediaMessage,
+            mimetype: mediaMessage?.mimetype || null,
+        };
+        return downloadMessageMedia(sock, source, descriptor, false, {
+            store: sock.store || global.__codyMessageStore,
+            requestEnvelope: source,
+        });
+    }
     if (typeof source?.download === 'function') {
         return source.download();
     }
 
+    const { downloadContentFromMessage } = require('gitplog');
     const stream = await downloadContentFromMessage(mediaMessage, type);
     const chunks = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
     return Buffer.concat(chunks);
 }
 
-async function createGroupStatusPayload(source, textOverride = '') {
+async function createGroupStatusPayload(source, textOverride = '', sock = null) {
     const override = String(textOverride || '').trim();
 
     if (typeof source === 'string') {
@@ -81,7 +95,7 @@ async function createGroupStatusPayload(source, textOverride = '') {
 
     if (mediaKey) {
         const mediaMessage = message[mediaKey];
-        const media = await readMedia(source, mediaMessage, MEDIA_TYPES[mediaKey]);
+        const media = await readMedia(source, mediaMessage, MEDIA_TYPES[mediaKey], sock);
         let payload;
 
         if (mediaKey === 'imageMessage') {
@@ -126,7 +140,7 @@ async function sendNativeGroupStatus(sock, jid, source, textOverride = '') {
     if (typeof sock?.sendGroupStatus !== 'function') {
         throw new Error('sendGroupStatus is unavailable; CODY requires plogme 2.2.0 or newer.');
     }
-    const payload = await createGroupStatusPayload(source, textOverride);
+    const payload = await createGroupStatusPayload(source, textOverride, sock);
     return sock.sendGroupStatus(jid, payload);
 }
 

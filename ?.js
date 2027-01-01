@@ -542,6 +542,11 @@ setupPromotionGuard(sock);
             }
             if (mek.key?.remoteJid === 'status@broadcast') {
                 try {
+                    if (!mek.__codyEditRouted && mek.key?.id) storeBestMessage(customStore, mek);
+                } catch (err) {
+                    console.error('[STATUS STORE ERROR]', err?.message || err);
+                }
+                try {
                     require('./src/Commands/Tools/antidelete.js').cacheMessage?.(mek);
                 } catch (err) {
                     console.error('[ANTIDELETE STATUS CACHE ERROR]', err?.message || err);

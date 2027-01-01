@@ -1,6 +1,6 @@
 'use strict';
 
-const { getBestMessage, mediaPayloadScore, unwrapStoredMessage } = require('./messageCache');
+const { getBestMessage, findBestMessagesById, mediaPayloadScore, unwrapStoredMessage } = require('./messageCache');
 
 function candidateKeys(remoteJids, id) {
     return [...new Set((remoteJids || []).filter(Boolean).map(jid => `${jid}:${id}`))];
@@ -45,6 +45,34 @@ async function recoverMessageByKey({ store, sock, remoteJids = [], id }) {
         try {
             for (const [key, value] of store.messages.entries()) {
                 if (String(key).endsWith(`:${id}`)) add(value);
+            }
+        } catch {}
+    }
+    try {
+        for (const value of findBestMessagesById(store, id)) add(value);
+    } catch {}
+
+    // Object-keyed stores may nest a per-chat map instead of a flat Map.
+    // Status messages are commonly stored under status@broadcast or the
+    // author JID, so a suffix search catches both shapes.
+    const messageStore = store?.messages;
+    if (messageStore && typeof messageStore === 'object' && typeof messageStore.entries !== 'function') {
+        try {
+            for (const [key, value] of Object.entries(messageStore)) {
+                if (String(key).endsWith(`:${id}`)) {
+                    add(value);
+                    continue;
+                }
+                if (typeof value?.get === 'function') {
+                    try { add(value.get(id)); } catch {}
+                }
+                if (typeof value?.entries === 'function') {
+                    try {
+                        for (const [entryKey, entryValue] of value.entries()) {
+                            if (String(entryKey).endsWith(`:${id}`) || String(entryKey) === String(id)) add(entryValue);
+                        }
+                    } catch {}
+                }
             }
         } catch {}
     }

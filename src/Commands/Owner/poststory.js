@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('gitplog');
+const { getAnyMessageMedia, downloadQuotedMedia: downloadSharedMedia } = require('../../Utils/media-message');
 const { normalizeJid } = require('../../Plugin/identityUtils');
 
 function contactValues(contacts) {
@@ -36,13 +36,24 @@ function unwrapMessage(message = {}) {
     return current;
 }
 
-async function downloadQuotedMedia(m) {
+async function downloadQuotedMedia(m, sock, context = {}) {
+    const target = m?.quoted || m;
+    const descriptor = sock ? getAnyMessageMedia(target) : null;
+    if (descriptor && ['image', 'video', 'audio'].includes(descriptor.kind)) {
+        const buffer = await downloadSharedMedia(sock, target, {
+            store: context.store || sock.store || global.__codyMessageStore,
+            requestEnvelope: m,
+        });
+        return { type: descriptor.kind, media: descriptor.media, buffer };
+    }
+
     const quotedMessage = unwrapMessage(
         m.quoted?.message || m.message?.extendedTextMessage?.contextInfo?.quotedMessage || {}
     );
     const type = ['imageMessage', 'videoMessage', 'audioMessage'].find(key => quotedMessage[key]);
     if (!type) return null;
     const media = quotedMessage[type];
+    const { downloadContentFromMessage } = require('gitplog');
     const stream = await downloadContentFromMessage(media, type.replace('Message', ''));
     const chunks = [];
     for await (const chunk of stream) chunks.push(chunk);
@@ -63,7 +74,7 @@ module.exports = {
             const backgroundToken = args.find(value => /^--bg=/i.test(value));
             const backgroundColor = backgroundToken ? backgroundToken.slice(backgroundToken.indexOf('=') + 1).trim() : undefined;
             const text = args.filter(value => !/^--bg=/i.test(value)).join(' ').trim();
-            const quoted = await downloadQuotedMedia(m);
+            const quoted = await downloadQuotedMedia(m, sock, { store });
             let content;
 
             if (!quoted) {

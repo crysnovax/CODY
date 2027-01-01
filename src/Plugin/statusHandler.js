@@ -6,6 +6,7 @@ const chalk = require('chalk');
 const fs = require('fs');
 const path = require('path');
 const { getVar } = require('./configManager');
+const { storeBestMessage } = require('./messageCache');
 
 // WhatsApp may emit a sparse view-once envelope followed by an enriched
 // envelope with the same status ID. Track each action independently so a
@@ -251,11 +252,35 @@ async function autoSaveStatus(sock, event) {
         return false;
     }
 
-    if (typeof sock.downloadStatus !== 'function') {
-        throw new TypeError('This Plogme version lacks downloadStatus() for auto-saving status media');
+    let buffer;
+    let downloadError;
+    if (typeof sock.downloadStatus === 'function') {
+        try {
+            buffer = await sock.downloadStatus(event.message, 'buffer');
+        } catch (error) {
+            downloadError = error;
+        }
+    } else {
+        downloadError = new TypeError('This Plogme version lacks downloadStatus() for auto-saving status media');
     }
-    const buffer = await sock.downloadStatus(event.message, 'buffer');
-    if (!buffer?.length) return false;
+    if (!buffer?.length) {
+        try {
+            const { downloadMessageMedia, getAnyMessageMedia } = require('../Utils/media-message');
+            const descriptor = getAnyMessageMedia(event.message);
+            if (descriptor) {
+                buffer = await downloadMessageMedia(sock, event.message, descriptor, true, {
+                    store: sock.store || global.__codyMessageStore,
+                    requestEnvelope: event.message,
+                });
+            }
+        } catch (error) {
+            downloadError = error;
+        }
+    }
+    if (!buffer?.length) {
+        if (downloadError) throw downloadError;
+        return false;
+    }
     const content = mediaToSendContent(media.field, media.payload, buffer);
     if (!content) return false;
     await sock.sendMessage(targetJid, content);
@@ -390,6 +415,14 @@ const setupStatusHandler = (sock) => {
             console.warn(`[STATUS] Ignored malformed/unsupported event ${eventLogContext(event)}`);
             return;
         }
+
+        // Statuses do not always pass through messages.upsert, so keep the
+        // richest status envelope in the shared store for later recovery by
+        // savestatus, sscmd, and any quoted media command.
+        try {
+            const activeStore = sock.store || global.__codyMessageStore;
+            if (activeStore) storeBestMessage(activeStore, message);
+        } catch {}
 
         const author = getStatusAuthorJid(event) || 'unknown';
         const normalizedEvent = { ...event, kind };

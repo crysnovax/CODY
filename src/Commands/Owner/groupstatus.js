@@ -24,7 +24,7 @@ module.exports = {
         try {
             const backgroundColor = parseBackground(args);
             const text = textArgs(args);
-            const quoted = await downloadQuotedMedia(m);
+            const quoted = await downloadQuotedMedia(m, sock, context);
             let content;
 
             if (quoted?.type === 'audio') {

@@ -1,4 +1,5 @@
 const config = require('../../../settings/config');
+const { downloadQuotedMedia } = require('../../Utils/media-message');
 
 module.exports = {
     name: 'forward',
@@ -8,7 +9,7 @@ module.exports = {
     usage: '.forward [jid] or .forward [invite_link]',
     reactions: { start: '📨', success: '💬', error: '🙄' },
 
-    execute: async (sock, m, { reply, sender, args }) => {
+    execute: async (sock, m, { reply, sender, args, store }) => {
         await sock.sendMessage(m.chat, { react: { text: '📨', key: m.key } });
 
         if (!m.quoted) {
@@ -56,7 +57,10 @@ module.exports = {
         let media = null;
 
         try {
-            media = await sock.downloadMediaMessage(q);
+            media = await downloadQuotedMedia(sock, q, {
+                store: store || sock?.store || global.__codyMessageStore,
+                requestEnvelope: m,
+            });
         } catch {
             media = null;
         }
